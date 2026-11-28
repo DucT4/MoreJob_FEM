@@ -5,8 +5,8 @@ Mỗi tính năng dùng một session CLI chung. Lần gọi đầu tạo sessio
 | Session | Tác vụ | Công cụ | ID | Nhánh |
 |---|---|---|---|---|
 | fem-build | T2 | Antigravity | 238629a9-0f38-4bc8-a83f-e1f1b08d9695 | chore/fem-build-apk |
-| fem-numerology | T5 | Antigravity | _(chưa tạo)_ | feat/fem-numerology |
-| fem-webview-sso | T3, T4, T12 | Antigravity | _(chưa tạo)_ | feat/fem-webview-sso |
+| fem-numerology | T5 | Antigravity | 6404021e-64ef-42c0-b39c-f5b5b588c1fa | feat/fem-numerology |
+| fem-webview-sso | T3, T4, T12 | Antigravity | 8c4e6500-a3b5-4b67-b5cd-3448605a3479 | feat/fem-webview-sso |
 
 Resume: `agy -p "<prompt>" --conversation <ID> --mode accept-edits --output-format json`
 
