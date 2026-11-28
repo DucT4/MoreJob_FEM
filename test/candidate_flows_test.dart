@@ -6,7 +6,6 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:more_job_fem/api.dart';
 import 'package:more_job_fem/candidate_jobs.dart';
-import 'package:more_job_fem/candidate_messages.dart';
 import 'package:more_job_fem/candidate_activity.dart';
 import 'package:more_job_fem/ai_interview.dart';
 import 'package:more_job_fem/student_pages.dart';

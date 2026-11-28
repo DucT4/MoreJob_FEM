@@ -59,7 +59,6 @@ class _CvStudioPageState extends State<CvStudioPage>
   int? _selectedTemplateId;
   String? _selectedTemplateKey;
   String? _previewHtml;
-  String? _previewUrl;
   String? _artifactDownloadUrl;
   String? _renderStatusMessage;
 
@@ -194,7 +193,6 @@ class _CvStudioPageState extends State<CvStudioPage>
       _previewHtml = null;
       _cvTitleCtrl.text =
           (cv['title'] ?? cv['name'] ?? cv['fileName'] ?? 'CV').toString();
-      _previewUrl = (cv['fileUrl'] ?? cv['previewUrl'])?.toString();
       _artifactDownloadUrl = (cv['downloadUrl'] ?? cv['fileUrl'])?.toString();
     });
 
@@ -595,7 +593,6 @@ class _CvStudioPageState extends State<CvStudioPage>
             .post('/students/me/cvs/$cvId/revisions/$revId/preview');
         if (prev is Map) {
           _previewHtml = prev['html']?.toString();
-          _previewUrl = prev['previewUrl']?.toString();
         }
         _showMsg('Đã lưu bản nháp CV & cập nhật bản xem trước!');
       } else if (cvId != null) {
@@ -612,7 +609,6 @@ class _CvStudioPageState extends State<CvStudioPage>
               await widget.api.post('/students/me/cvs/$cvId/preview');
           if (prev is Map) {
             _previewHtml = prev['html']?.toString();
-            _previewUrl = prev['previewUrl']?.toString();
           }
         } catch (_) {}
         _showMsg('Đã cập nhật CV thành công!');
