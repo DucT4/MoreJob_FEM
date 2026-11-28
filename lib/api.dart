@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -73,6 +74,17 @@ class MoreJobApi {
     return <Map<String, dynamic>>[];
   }
 
+  Future<List<Map<String,dynamic>>> getAllPages(String path) async {
+    final items = <Map<String,dynamic>>[];
+    for (var page = 0; ; page++) {
+      final data = await get(path, query: {'page':'$page','size':'50'});
+      final current = pageItems(data);
+      items.addAll(current);
+      if (data is! Map || data['last'] == true || current.isEmpty ||
+          (data['totalPages'] is num && page + 1 >= (data['totalPages'] as num))) { return items; }
+    }
+  }
+
   Future<void> login(String email, String password) async {
     final data = await _request(
       'POST',
@@ -122,7 +134,7 @@ class MoreJobApi {
   Future<void> logout() async {
     if (_accessToken != null) {
       try {
-        await post('/auth/logout', body: {});
+        await _request('POST', '/auth/logout', body: {}, retry: false);
       } catch (_) {}
     }
     _accessToken = null;
@@ -229,7 +241,17 @@ class MoreJobApi {
     return _decode(response);
   }
 
+  Future<bool>? _refreshInFlight;
   Future<bool> _refresh() async {
+    final running = _refreshInFlight;
+    if (running != null) return running;
+    final pending = _performRefresh();
+    _refreshInFlight = pending;
+    try { return await pending; }
+    finally { if (identical(_refreshInFlight,pending)) _refreshInFlight = null; }
+  }
+
+  Future<bool> _performRefresh() async {
     if (_refreshToken == null) return false;
     try {
       final data = await _request(
@@ -247,6 +269,9 @@ class MoreJobApi {
   }
 
   dynamic _decode(http.Response response) {
+    if (response.statusCode >= 400 && response.bodyBytes.isEmpty) {
+      throw ApiException('Yêu cầu thất bại.', response.statusCode);
+    }
     if (response.statusCode == 204 || response.bodyBytes.isEmpty) {
       return null;
     }
@@ -276,6 +301,14 @@ class MoreJobApi {
       throw ApiException('Yêu cầu thất bại.', response.statusCode);
     }
     return decoded;
+  }
+
+  Future<Uint8List> downloadBytes(String path) async {
+    Future<http.Response> send() => _client.get(Uri.parse('$baseUrl$path'),headers:{if(_accessToken!=null)'Authorization':'Bearer $_accessToken'});
+    var response=await send();
+    if(response.statusCode==401 && await _refresh()) response=await send();
+    if(response.statusCode>=400) { _decode(response); throw ApiException('Không tải được tệp.',response.statusCode); }
+    return response.bodyBytes;
   }
 
   Future<dynamic> uploadMultipart(
@@ -338,6 +371,10 @@ class MoreJobApi {
         !file.name.toLowerCase().endsWith('.pdf')) {
       throw const ApiException('Vui lòng chọn tệp PDF trên thiết bị.', 400);
     }
+    final length = await file.length();
+    if (length == null || length <= 0 || length > 10 * 1024 * 1024) {
+      throw const ApiException('File CV phải có dữ liệu và không vượt quá 10MB.', 400);
+    }
     final fields = <String, String>{
       'title': title,
       'defaultCv': defaultCv.toString(),
@@ -361,6 +398,10 @@ class MoreJobApi {
         'Chỉ hỗ trợ ảnh JPG, PNG hoặc WEBP tối đa 5MB.',
         400,
       );
+    }
+    final length = await file.length();
+    if (length == null || length <= 0 || length > 5 * 1024 * 1024) {
+      throw const ApiException('Ảnh phải có dữ liệu và không vượt quá 5MB.', 400);
     }
     final data = await uploadMultipart(
       '/uploads/avatars',
