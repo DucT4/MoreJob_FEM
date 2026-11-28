@@ -14,7 +14,14 @@ class ApiException implements Exception {
   String toString() => message;
 }
 
-class MoreJobApi {
+abstract class WebSessionSource {
+  String? get accessToken;
+  String? get refreshToken;
+  Map<String, dynamic>? webSessionUser();
+  Future<void> adoptTokens(String accessToken, String refreshToken);
+}
+
+class MoreJobApi implements WebSessionSource {
   MoreJobApi({http.Client? client}) : _client = client ?? http.Client();
   static const _storage = FlutterSecureStorage();
   final http.Client _client;
@@ -26,11 +33,35 @@ class MoreJobApi {
   String? _refreshToken;
   Map<String, dynamic>? user;
 
+  @override
   String? get accessToken => _accessToken;
+  @override
+  String? get refreshToken => _refreshToken;
   bool get isAuthenticated => _accessToken != null && user != null;
   String get role => (user?['role'] ?? 'USER').toString();
   bool get isAdmin => role == 'ADMIN';
   bool get isStudent => role == 'USER';
+
+  @override
+  Map<String, dynamic>? webSessionUser() {
+    final current = user;
+    if (current == null) return null;
+    return <String, dynamic>{
+      'id': current['id'] == null ? '' : '${current['id']}',
+      'email': (current['email'] ?? '').toString(),
+      'name': (current['fullName'] ?? current['name'] ?? '').toString(),
+      'role': (current['role'] ?? 'USER').toString(),
+      'isOnboardingCompleted': true,
+    };
+  }
+
+  @override
+  Future<void> adoptTokens(String accessToken, String refreshToken) async {
+    _accessToken = accessToken;
+    _refreshToken = refreshToken;
+    await _storage.write(key: 'access_token', value: _accessToken);
+    await _storage.write(key: 'refresh_token', value: _refreshToken);
+  }
 
   String get originUrl {
     final uri = Uri.parse(baseUrl);
