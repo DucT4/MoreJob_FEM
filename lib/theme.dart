@@ -19,6 +19,7 @@ class MoreJobColors {
   static const Color navy = Color(0xFF0F3560);
   static const Color sidebar = Color(0xFFE9F8FF);
   static const Color border = Color(0xFFE2E8F0);
+  static const Color cardBorder = Color(0xFFE2E8F0);
   static const Color danger = Color(0xFFDC2626);
   static const Color dangerSoft = Color(0xFFFEF2F2);
   static const Color amber = Color(0xFFD97706);

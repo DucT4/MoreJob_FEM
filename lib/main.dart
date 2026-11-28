@@ -4,6 +4,8 @@ import 'admin_pages.dart';
 import 'ai_interview.dart';
 import 'api.dart';
 import 'billing_pages.dart';
+import 'candidate_jobs.dart';
+import 'candidate_activity.dart';
 import 'cv_studio.dart';
 import 'student_pages.dart';
 import 'theme.dart';
@@ -32,6 +34,7 @@ class _MoreJobAppState extends State<MoreJobApp> {
         home: FutureBuilder<bool>(
           future: session,
           builder: (context, snapshot) {
+            if(snapshot.hasError) return Scaffold(body:Center(child:TextButton(onPressed:()=>setState(()=>session=api.restore()),child:const Text('Không khôi phục được phiên. Thử lại'))));
             if (!snapshot.hasData) {
               return const Scaffold(
                 body: Center(child: CircularProgressIndicator()),
@@ -45,6 +48,9 @@ class _MoreJobAppState extends State<MoreJobApp> {
                 api: api,
                 onLogout: () async {
                   await api.logout();
+                  try {
+                    await WebFeaturePage.clearWebSession();
+                  } catch (_) {}
                   changed();
                 },
               );
@@ -92,46 +98,11 @@ class _AuthPageState extends State<AuthPage> {
   final name = TextEditingController();
   final email = TextEditingController();
   final password = TextEditingController();
-  final _publicKeywordCtrl = TextEditingController();
   bool register = false;
   bool busy = false;
-  List<dynamic> _publicJobs = [];
-  bool _loadingPublicJobs = false;
 
   @override
-  void initState() {
-    super.initState();
-    _loadPublicListings();
-  }
-
-  @override
-  void dispose() {
-    name.dispose();
-    email.dispose();
-    password.dispose();
-    _publicKeywordCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _loadPublicListings() async {
-    setState(() => _loadingPublicJobs = true);
-    try {
-      final res = await api.get(
-        '/recruitment-listings',
-        query: {
-          'page': '0',
-          'size': '12',
-          if (_publicKeywordCtrl.text.trim().isNotEmpty)
-            'keyword': _publicKeywordCtrl.text.trim(),
-        },
-      );
-      _publicJobs = MoreJobApi.pageItems(res);
-    } catch (_) {
-      _publicJobs = [];
-    } finally {
-      if (mounted) setState(() => _loadingPublicJobs = false);
-    }
-  }
+  void dispose() { name.dispose(); email.dispose(); password.dispose(); super.dispose(); }
 
   Future<void> submit() async {
     if (!email.text.contains('@') ||
@@ -314,73 +285,10 @@ class _AuthPageState extends State<AuthPage> {
     );
   }
 
-  Widget _buildPublicRecruitmentFeed() {
-    return Column(
-      children: [
-        Container(
-          color: Colors.white,
-          padding: const EdgeInsets.all(14),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _publicKeywordCtrl,
-                  decoration: const InputDecoration(
-                    hintText: 'Tìm việc làm theo vị trí, kỹ năng, công ty...',
-                    prefixIcon: Icon(Icons.search),
-                  ),
-                  onSubmitted: (_) => _loadPublicListings(),
-                ),
-              ),
-              const SizedBox(width: 8),
-              ElevatedButton(
-                onPressed: _loadPublicListings,
-                child: const Text('Tìm'),
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: _loadingPublicJobs
-              ? const Center(child: CircularProgressIndicator())
-              : _publicJobs.isEmpty
-                  ? const Center(
-                      child: Text('Đăng nhập để khám phá toàn bộ tin tuyển dụng.'),
-                    )
-                  : ListView.builder(
-                      padding: const EdgeInsets.all(16),
-                      itemCount: _publicJobs.length,
-                      itemBuilder: (context, index) {
-                        final job = _publicJobs[index] as Map<String, dynamic>;
-                        return Card(
-                          margin: const EdgeInsets.only(bottom: 12),
-                          child: ListTile(
-                            contentPadding: const EdgeInsets.all(14),
-                            leading: const CircleAvatar(
-                              backgroundColor: MoreJobColors.brandSoft,
-                              child: Icon(Icons.work_outline,
-                                  color: MoreJobColors.brand),
-                            ),
-                            title: Text(
-                              (job['title'] ?? 'Vị trí tuyển dụng').toString(),
-                              style:
-                                  const TextStyle(fontWeight: FontWeight.w700),
-                            ),
-                            subtitle: Text(
-                              '${job['companyName'] ?? 'Doanh nghiệp'} • ${job['location'] ?? 'Việt Nam'}',
-                            ),
-                            trailing: ElevatedButton(
-                              onPressed: () => setState(() => _publicTab = 0),
-                              child: const Text('Ứng tuyển'),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-        ),
-      ],
-    );
-  }
+  Widget _buildPublicRecruitmentFeed() => CandidateJobsPage(
+    api: api, authenticated: false,
+    onInterview: (_) => setState(() => _publicTab = 0),
+  );
 }
 
 // =============================================================================
@@ -398,130 +306,53 @@ class _HomePageState extends State<HomePage> {
   bool loading = true;
 
   // Core data
-  List<dynamic> jobs = [];
   List<dynamic> recommended = [];
   List<dynamic> saved = [];
   List<dynamic> cvs = [];
   List<dynamic> applications = [];
-  List<dynamic> notifications = [];
   Map<String, dynamic>? profile;
   int unread = 0;
 
-  // Recruitment & CV Match Batch state
-  final keyword = TextEditingController();
-  final locationCtrl = TextEditingController();
-  int? _selectedMatchCvId;
-  Map<String, dynamic>? _activeMatchBatch;
-  bool _runningMatch = false;
+  List<Map<String,dynamic>> interviews = [];
+  String? loadError;
 
   @override
-  void initState() {
-    super.initState();
-    loadAll();
-  }
-
-  @override
-  void dispose() {
-    keyword.dispose();
-    locationCtrl.dispose();
-    super.dispose();
-  }
+  void initState() { super.initState(); loadAll(); }
 
   Future<void> loadAll() async {
-    setState(() => loading = true);
+    if (!mounted) return;
+    setState(() { loading = true; loadError = null; });
     try {
-      final results = await Future.wait([
-        api.get(
-          '/recruitment-listings',
-          query: {
-            'page': '0',
-            'size': '20',
-            if (keyword.text.trim().isNotEmpty) 'keyword': keyword.text.trim(),
-            if (locationCtrl.text.trim().isNotEmpty)
-              'location': locationCtrl.text.trim(),
-          },
-        ).catchError(
-          (_) => api.get(
-            '/jobs',
-            query: {
-              'page': '0',
-              'size': '20',
-              if (keyword.text.trim().isNotEmpty)
-                'keyword': keyword.text.trim(),
-            },
-          ).catchError((_) => []),
-        ),
-        api.get('/students/me/recommended-jobs').catchError((_) => []),
-        api.get('/students/me/saved-jobs').catchError((_) => []),
-        api.get('/students/me/cvs').catchError((_) => []),
-        api.get('/students/me/applications').catchError((_) => []),
-        api.get('/students/me').catchError((_) => null),
-        api.get('/notifications/me').catchError((_) => []),
-        api.get('/notifications/me/unread-count').catchError((_) => null),
+      final result = await Future.wait([
+        Future.value(<dynamic>[]),
+        api.getAllPages('/students/me/saved-jobs'),
+        api.getAllPages('/students/me/cvs'),
+        api.getAllPages('/students/me/applications'),
+        api.get('/student-profiles/me'),
+        api.getAllPages('/conversations/me'),
       ]);
-      jobs = MoreJobApi.pageItems(results[0]);
-      recommended = MoreJobApi.pageItems(results[1]);
-      saved = MoreJobApi.pageItems(results[2]);
-      cvs = MoreJobApi.pageItems(results[3]);
-      applications = MoreJobApi.pageItems(results[4]);
-      profile = results[5] is Map<String, dynamic>
-          ? results[5] as Map<String, dynamic>
-          : null;
-      notifications = MoreJobApi.pageItems(results[6]);
-      final unreadRaw = results[7];
-      unread = unreadRaw is Map
-          ? (unreadRaw['unreadCount'] ?? unreadRaw['count'] ?? 0) as int
-          : (unreadRaw is int ? unreadRaw : 0);
-
-      if (cvs.isNotEmpty && _selectedMatchCvId == null) {
-        final firstId = cvs.first['id'];
-        _selectedMatchCvId =
-            firstId is int ? firstId : int.tryParse('$firstId');
-      }
-    } catch (error) {
-      if (mounted) showError(context, error);
-    }
+      if (!mounted) return;
+      recommended = pageItems(result[0]); saved = pageItems(result[1]);
+      cvs = pageItems(result[2]); applications = pageItems(result[3]);
+      profile = Map<String,dynamic>.from(result[4] as Map);
+      unread=pageItems(result[5]).fold<int>(0,(total,c)=>total+(c['unreadCount'] as num? ?? 0).toInt());
+      final allInterviews = await Future.wait(applications.map((app) async {
+        final list = pageItems(await api.get('/students/me/applications/${app['id']}/interviews'));
+        return list.map((item) => <String,dynamic>{'jobTitle':app['jobTitle'],'companyName':app['companyName'],...item}).toList();
+      }));
+      if (!mounted) return;
+      interviews = allInterviews.expand((items) => items).toList();
+    } catch(e) { if (mounted) loadError = '$e'; }
     if (mounted) setState(() => loading = false);
   }
 
-  Future<void> _runCvMatchBatch() async {
-    setState(() => _runningMatch = true);
-    try {
-      final res = await api.post(
-        '/students/me/matches',
-        body: {
-          if (_selectedMatchCvId != null) 'cvId': _selectedMatchCvId,
-          if (keyword.text.trim().isNotEmpty) 'keyword': keyword.text.trim(),
-          if (locationCtrl.text.trim().isNotEmpty)
-            'location': locationCtrl.text.trim(),
-        },
-      );
-      if (res is Map<String, dynamic>) {
-        final batchId = res['id'] ?? res['batchId'];
-        if (batchId != null) {
-          final detail = await api
-              .get('/students/me/matches/$batchId')
-              .catchError((_) => res);
-          if (detail is Map<String, dynamic>) {
-            setState(() => _activeMatchBatch = detail);
-          }
-        } else {
-          setState(() => _activeMatchBatch = res);
-        }
-        if (mounted) {
-          showSuccess(context, 'Đã phân tích CV Match Batch thành công!');
-        }
-      }
-    } catch (e) {
-      if (mounted) showError(context, e);
-    } finally {
-      if (mounted) setState(() => _runningMatch = false);
-    }
-  }
-
   Future<void> _showJobDetailAndApplyModal(Map<String, dynamic> job) async {
-    int? chosenCvId = _selectedMatchCvId;
+    int? chosenCvId = cvs.isEmpty ? null : (cvs.first['id'] as num).toInt();
     final coverCtrl = TextEditingController();
+    try {
+      job = Map<String,dynamic>.from(await api.get('/jobs/${job['id']}') as Map);
+    } catch(e) { if(mounted) showError(context,e); coverCtrl.dispose(); return; }
+    if(!mounted) { coverCtrl.dispose(); return; }
 
     await showModalBottomSheet(
       context: context,
@@ -572,7 +403,8 @@ class _HomePageState extends State<HomePage> {
               const SizedBox(height: 6),
               InkWell(
                 onTap: () {
-                  final compId = job['companyId'] ?? job['employerId'] ?? 1;
+                  final compId = job['companyId'] ?? job['employerId'];
+                  if (compId == null) return;
                   showCompanyProfileSheet(
                     context,
                     api: api,
@@ -678,6 +510,7 @@ class _HomePageState extends State<HomePage> {
               const SizedBox(height: 14),
               ElevatedButton.icon(
                 onPressed: () async {
+                  final coverLetter = coverCtrl.text.trim();
                   Navigator.pop(ctx);
                   try {
                     await api.post(
@@ -685,8 +518,7 @@ class _HomePageState extends State<HomePage> {
                       body: {
                         'jobId': job['id'],
                         'cvId': ?chosenCvId,
-                        if (coverCtrl.text.trim().isNotEmpty)
-                          'coverLetter': coverCtrl.text.trim(),
+                        if (coverLetter.isNotEmpty) 'coverLetter': coverLetter,
                       },
                     );
                     if (mounted) {
@@ -705,85 +537,12 @@ class _HomePageState extends State<HomePage> {
         ),
       ),
     );
+    coverCtrl.dispose();
   }
 
-  void _openNotificationsSheet() {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (ctx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.7,
-        builder: (ctx, scrollCtrl) => ListView(
-          controller: scrollCtrl,
-          padding: const EdgeInsets.all(20),
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  'Trung tâm Thông báo ($unread chưa đọc)',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 17,
-                  ),
-                ),
-                TextButton(
-                  onPressed: () async {
-                    Navigator.pop(ctx);
-                    try {
-                      await api.patch('/notifications/me/read-all');
-                      await loadAll();
-                    } catch (_) {}
-                  },
-                  child: const Text('Đọc tất cả'),
-                ),
-              ],
-            ),
-            const Divider(),
-            if (notifications.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(24),
-                child: Center(child: Text('Chưa có thông báo mới.')),
-              )
-            else
-              ...notifications.map((n) {
-                final item = n as Map<String, dynamic>;
-                final isRead = item['read'] == true || item['isRead'] == true;
-                return ListTile(
-                  leading: Icon(
-                    isRead
-                        ? Icons.notifications_none
-                        : Icons.notifications_active,
-                    color: isRead ? MoreJobColors.muted : MoreJobColors.brand,
-                  ),
-                  title: Text(
-                    (item['title'] ?? 'Thông báo hệ thống').toString(),
-                    style: TextStyle(
-                      fontWeight: isRead ? FontWeight.w500 : FontWeight.w800,
-                    ),
-                  ),
-                  subtitle: Text((item['message'] ?? item['content'] ?? '')
-                      .toString()),
-                  onTap: () async {
-                    if (item['id'] != null) {
-                      try {
-                        await api.patch('/notifications/me/${item['id']}/read');
-                        await loadAll();
-                      } catch (_) {}
-                    }
-                  },
-                );
-              }),
-          ],
-        ),
-      ),
-    );
-  }
+  void _openNotificationsSheet() => _openAuxiliaryPage(
+    'Cập nhật tuyển dụng', CandidateActivityPage(api: api),
+  );
 
   void _openAuxiliaryPage(String title, Widget page) {
     Navigator.of(context).push(
@@ -806,7 +565,7 @@ class _HomePageState extends State<HomePage> {
         applications: applications,
         savedJobs: saved,
         recommendedJobs: recommended,
-        interviews: const [],
+        interviews: interviews,
         onNavigateJobs: () => setState(() => tab = 1),
         onNavigateCvStudio: () => setState(() => tab = 2),
         onNavigateApplications: () => setState(() => tab = 3),
@@ -817,7 +576,8 @@ class _HomePageState extends State<HomePage> {
         onSelectJob: _showJobDetailAndApplyModal,
       ),
       // 1: Recruitment Feed + CV Match Batches
-      _buildRecruitmentAndMatchTab(),
+      CandidateJobsPage(api: api, onCreateCv: () => setState(() => tab = 2),
+        onInterview: (position) => _openAuxiliaryPage('Phỏng vấn AI', AiInterviewPage(api: api, initialPosition: position))),
       // 2: Full CV Studio
       CvStudioPage(
         api: api,
@@ -840,6 +600,12 @@ class _HomePageState extends State<HomePage> {
         api: api,
         initialProfile: profile,
         onProfileUpdated: loadAll,
+        onNavigateJobs: () => setState(() => tab = 1),
+        onNavigateCvStudio: () => setState(() => tab = 2),
+        onNavigateAiInterview: () => _openAuxiliaryPage(
+          'Phỏng vấn thử AI 1-1',
+          AiInterviewPage(api: api),
+        ),
       ),
     ];
 
@@ -856,7 +622,7 @@ class _HomePageState extends State<HomePage> {
             icon: const Icon(Icons.forum_outlined),
           ),
           IconButton(
-            tooltip: 'Thông báo',
+            tooltip: 'Cập nhật tuyển dụng',
             onPressed: _openNotificationsSheet,
             icon: Badge(
               isLabelVisible: unread > 0,
@@ -870,9 +636,6 @@ class _HomePageState extends State<HomePage> {
               'Nâng cấp AI Pro & PayOS',
               BillingPricingPage(
                 api: api,
-                activeMatchBatchId: _activeMatchBatch?['id'] is int
-                    ? _activeMatchBatch!['id'] as int
-                    : null,
               ),
             ),
             icon: const Icon(
@@ -885,7 +648,11 @@ class _HomePageState extends State<HomePage> {
       drawer: _buildAppDrawer(),
       body: loading
           ? const Center(child: CircularProgressIndicator())
-          : pages[tab],
+          : loadError != null ? Center(child: Padding(padding: const EdgeInsets.all(20), child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text('Chưa tải đủ dữ liệu: $loadError'),
+              FilledButton(onPressed: loadAll, child: const Text('Thử lại')),
+              TextButton(onPressed: () => setState(() => loadError = null), child: const Text('Tiếp tục với dữ liệu đã tải')),
+            ]))) : pages[tab],
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab,
         onDestinationSelected: (idx) => setState(() => tab = idx),
@@ -960,6 +727,16 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
             ListTile(
+              leading: const Icon(Icons.menu_book_rounded,
+                  color: MoreJobColors.brand),
+              title: const Text('Cẩm nang nghề nghiệp (8 ngành)'),
+              subtitle: const Text('Kỹ năng, cơ hội & định hướng việc làm'),
+              onTap: () {
+                Navigator.pop(context);
+                setState(() => tab = 1);
+              },
+            ),
+            ListTile(
               leading: const Icon(Icons.record_voice_over,
                   color: MoreJobColors.brand),
               title: const Text('Phỏng vấn thử AI (AI Mock Interview)'),
@@ -995,6 +772,8 @@ class _HomePageState extends State<HomePage> {
                 );
               },
             ),
+            ListTile(leading: const Icon(Icons.calendar_month), title: const Text('Lịch phỏng vấn'), onTap: () { Navigator.pop(context); _openAuxiliaryPage('Lịch phỏng vấn', CandidateInterviewsPage(api: api)); }),
+            ListTile(leading: const Icon(Icons.bookmark_outline), title: const Text('Việc làm đã lưu'), onTap: () { Navigator.pop(context); _openAuxiliaryPage('Việc làm đã lưu', SavedJobsPage(api: api, onSelectJob: _showJobDetailAndApplyModal)); }),
             ListTile(
               leading: const Icon(Icons.language, color: MoreJobColors.green),
               title: const Text('Cổng Web Đồng bộ (Web Portal Hub)'),
@@ -1002,7 +781,7 @@ class _HomePageState extends State<HomePage> {
                 Navigator.pop(context);
                 _openAuxiliaryPage(
                   'Cổng Web MoreJob',
-                  const WebPortalHub(),
+                  WebPortalHub(session: api),
                 );
               },
             ),
@@ -1017,6 +796,9 @@ class _HomePageState extends State<HomePage> {
               onTap: () async {
                 Navigator.pop(context);
                 await api.logout();
+                try {
+                  await WebFeaturePage.clearWebSession();
+                } catch (_) {}
                 widget.onLogout();
               },
             ),
@@ -1026,238 +808,4 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _buildRecruitmentAndMatchTab() {
-    final matchItems = _activeMatchBatch != null &&
-            _activeMatchBatch!['matches'] is List
-        ? _activeMatchBatch!['matches'] as List
-        : (_activeMatchBatch != null && _activeMatchBatch!['items'] is List
-            ? _activeMatchBatch!['items'] as List
-            : const []);
-
-    return RefreshIndicator(
-      onRefresh: loadAll,
-      child: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          // Search & CV Match Batch Card
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Row(
-                    children: [
-                      Icon(Icons.auto_awesome, color: MoreJobColors.brand),
-                      SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Tìm việc thông minh & So khớp CV hàng loạt (AI Match)',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 15,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        flex: 2,
-                        child: TextField(
-                          controller: keyword,
-                          decoration: const InputDecoration(
-                            labelText: 'Vị trí, kỹ năng, công ty',
-                            prefixIcon: Icon(Icons.search),
-                          ),
-                          onSubmitted: (_) => loadAll(),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextField(
-                          controller: locationCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'Địa điểm',
-                          ),
-                          onSubmitted: (_) => loadAll(),
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (cvs.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    DropdownButtonFormField<int?>(
-                      initialValue: _selectedMatchCvId,
-                      decoration: const InputDecoration(
-                        labelText: 'Chọn CV dùng để đối sánh AI Match',
-                      ),
-                      items: cvs.map((c) {
-                        final id = c['id'] is int
-                            ? c['id'] as int
-                            : int.tryParse('${c['id']}');
-                        return DropdownMenuItem<int?>(
-                          value: id,
-                          child: Text(
-                            (c['title'] ?? c['fileName'] ?? 'CV #$id')
-                                .toString(),
-                          ),
-                        );
-                      }).toList(),
-                      onChanged: (v) =>
-                          setState(() => _selectedMatchCvId = v),
-                    ),
-                  ],
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: loadAll,
-                          icon: const Icon(Icons.filter_list, size: 18),
-                          label: const Text('Lọc tin tuyển dụng'),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          onPressed:
-                              _runningMatch ? null : _runCvMatchBatch,
-                          icon: const Icon(Icons.bolt, size: 18),
-                          label: Text(
-                            _runningMatch
-                                ? 'Đang chấm điểm...'
-                                : 'Chấm điểm CV Match',
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-          // Active CV Match Batch Results Banner
-          if (_activeMatchBatch != null) ...[
-            const SizedBox(height: 14),
-            Card(
-              color: MoreJobColors.panel,
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text(
-                          'Kết quả Phân tích CV Match Batch',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 15,
-                          ),
-                        ),
-                        TextButton.icon(
-                          onPressed: () => _openAuxiliaryPage(
-                            'Mở khóa Top Việc làm Phù hợp',
-                            BillingPricingPage(
-                              api: api,
-                              activeMatchBatchId:
-                                  _activeMatchBatch!['id'] is int
-                                      ? _activeMatchBatch!['id'] as int
-                                      : null,
-                            ),
-                          ),
-                          icon: const Icon(Icons.lock_open, size: 16),
-                          label: const Text('Mở khóa Top 3 / Top 5'),
-                        ),
-                      ],
-                    ),
-                    if (matchItems.isEmpty)
-                      Text(
-                        'Đã tạo phiên đối sánh #${_activeMatchBatch!['id'] ?? 'Mới'}. Xem danh sách việc làm gợi ý bên dưới.',
-                        style: const TextStyle(fontSize: 13),
-                      )
-                    else
-                      ...matchItems.take(5).map((m) {
-                        final item = m as Map<String, dynamic>;
-                        return ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(
-                            (item['jobTitle'] ?? item['title'] ?? 'Việc làm')
-                                .toString(),
-                            style: const TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                          subtitle: Text(
-                              (item['companyName'] ?? 'Doanh nghiệp').toString()),
-                          trailing: StatusPill(
-                            label: '${item['matchScore'] ?? item['score'] ?? 88}%',
-                            color: MoreJobColors.green,
-                          ),
-                        );
-                      }),
-                  ],
-                ),
-              ),
-            ),
-          ],
-          const SizedBox(height: 16),
-          Text(
-            'Tin tuyển dụng đang mở (${jobs.length})',
-            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
-          ),
-          const SizedBox(height: 8),
-          ...jobs.map((item) {
-            final job = item as Map<String, dynamic>;
-            return Card(
-              margin: const EdgeInsets.only(bottom: 12),
-              child: ListTile(
-                contentPadding: const EdgeInsets.all(14),
-                leading: CircleAvatar(
-                  backgroundColor: MoreJobColors.brandSoft,
-                  child: const Icon(Icons.work_outline,
-                      color: MoreJobColors.brand),
-                ),
-                title: Text(
-                  (job['title'] ?? 'Vị trí tuyển dụng').toString(),
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-                subtitle: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const SizedBox(height: 4),
-                    Text(
-                      '${job['companyName'] ?? 'Doanh nghiệp'} • ${job['location'] ?? 'Việt Nam'}',
-                    ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      children: [
-                        StatusPill(
-                          label: (job['jobType'] ?? 'FULL_TIME').toString(),
-                          color: MoreJobColors.navy,
-                        ),
-                        if (job['salaryRange'] != null)
-                          StatusPill(
-                            label: job['salaryRange'].toString(),
-                            color: MoreJobColors.green,
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-                trailing: ElevatedButton(
-                  onPressed: () => _showJobDetailAndApplyModal(job),
-                  child: const Text('Chi tiết'),
-                ),
-                onTap: () => _showJobDetailAndApplyModal(job),
-              ),
-            );
-          }),
-        ],
-      ),
-    );
-  }
 }

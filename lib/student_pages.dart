@@ -1,9 +1,10 @@
-import 'dart:async';
 import 'package:file_picker/file_picker.dart';
+export 'candidate_messages.dart';
 import 'package:flutter/material.dart';
 
 import 'api.dart';
 import 'theme.dart';
+import 'utilities.dart';
 
 // =============================================================================
 // 1. STUDENT DASHBOARD VIEW
@@ -437,8 +438,8 @@ class _CompanyProfileSheetContentState
         await widget.api.post('/companies/${widget.companyId}/follow');
         setState(() => _following = true);
       }
-    } catch (_) {
-      setState(() => _following = !_following);
+    } catch (e) {
+      if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Chưa cập nhật theo dõi: $e')));
     }
   }
 
@@ -600,18 +601,18 @@ class _ApplicationsAndScheduleViewState
   List<Map<String, String>> _availabilities = [];
   bool _loadingSchedule = false;
 
-  String _selectedDay = 'MONDAY';
+  String _selectedDay = '1';
   String _startTime = '09:00';
   String _endTime = '11:30';
 
   static const _daysOfWeek = [
-    {'code': 'MONDAY', 'label': 'Thứ Hai'},
-    {'code': 'TUESDAY', 'label': 'Thứ Ba'},
-    {'code': 'WEDNESDAY', 'label': 'Thứ Tư'},
-    {'code': 'THURSDAY', 'label': 'Thứ Năm'},
-    {'code': 'FRIDAY', 'label': 'Thứ Sáu'},
-    {'code': 'SATURDAY', 'label': 'Thứ Bảy'},
-    {'code': 'SUNDAY', 'label': 'Chủ Nhật'},
+    {'code': '1', 'label': 'Thứ Hai'},
+    {'code': '2', 'label': 'Thứ Ba'},
+    {'code': '3', 'label': 'Thứ Tư'},
+    {'code': '4', 'label': 'Thứ Năm'},
+    {'code': '5', 'label': 'Thứ Sáu'},
+    {'code': '6', 'label': 'Thứ Bảy'},
+    {'code': '7', 'label': 'Chủ Nhật'},
   ];
 
   @override
@@ -637,18 +638,13 @@ class _ApplicationsAndScheduleViewState
       _availabilities = list.map((item) {
         final m = item as Map;
         return {
-          'dayOfWeek': (m['dayOfWeek'] ?? 'MONDAY').toString(),
-          'startTime': (m['startTime'] ?? '09:00').toString(),
-          'endTime': (m['endTime'] ?? '11:30').toString(),
+          'dayOfWeek': (m['dayOfWeek'] ?? '1').toString(),
+          'startTime': (m['startTime'] ?? '09:00').toString().substring(0,5),
+          'endTime': (m['endTime'] ?? '11:30').toString().substring(0,5),
         };
       }).toList();
-    } catch (_) {
-      if (_availabilities.isEmpty) {
-        _availabilities = [
-          {'dayOfWeek': 'MONDAY', 'startTime': '09:00', 'endTime': '11:30'},
-          {'dayOfWeek': 'WEDNESDAY', 'startTime': '14:00', 'endTime': '17:00'},
-        ];
-      }
+    } catch (e) {
+      if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Không tải được lịch rảnh: $e')));
     } finally {
       if (mounted) setState(() => _loadingSchedule = false);
     }
@@ -658,7 +654,7 @@ class _ApplicationsAndScheduleViewState
     try {
       await widget.api.put(
         '/students/me/availability',
-        body: {'availabilities': _availabilities},
+        body: {'availabilities': _availabilities.map((slot) => {...slot, 'dayOfWeek': int.parse(slot['dayOfWeek']!)}).toList()},
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -671,7 +667,7 @@ class _ApplicationsAndScheduleViewState
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Đã lưu lịch cục bộ ($e)'),
+          content: Text('Chưa lưu được lịch rảnh: $e'),
           backgroundColor: MoreJobColors.navy,
         ),
       );
@@ -698,6 +694,8 @@ class _ApplicationsAndScheduleViewState
 
   Future<void> _openApplicationDetail(Map<String, dynamic> app) async {
     final appId = app['id'];
+    try { app=Map<String,dynamic>.from(await widget.api.get('/students/me/applications/$appId') as Map); }
+    catch(e) { if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e'))); return; }
     List<dynamic> appInterviews = [];
     if (appId != null) {
       try {
@@ -814,7 +812,9 @@ class _ApplicationsAndScheduleViewState
                           },
                         );
                         widget.onRefreshApplications();
-                      } catch (_) {}
+                      } catch (e) {
+                        if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));
+                      }
                     },
                     icon: const Icon(Icons.cancel_outlined,
                         color: MoreJobColors.danger),
@@ -963,7 +963,7 @@ class _ApplicationsAndScheduleViewState
                                       )
                                       .toList(),
                                   onChanged: (v) => setState(
-                                      () => _selectedDay = v ?? 'MONDAY'),
+                                      () => _selectedDay = v ?? '1'),
                                 ),
                                 const SizedBox(height: 10),
                                 Row(
@@ -1028,6 +1028,12 @@ class _ApplicationsAndScheduleViewState
                                   children: [
                                     OutlinedButton.icon(
                                       onPressed: () {
+                                        if(_startTime.compareTo(_endTime)>=0) {
+                                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Giờ kết thúc phải sau giờ bắt đầu.'))); return;
+                                        }
+                                        if(_availabilities.any((slot)=>slot['dayOfWeek']==_selectedDay && _startTime.compareTo(slot['endTime']!)<0 && _endTime.compareTo(slot['startTime']!)>0)) {
+                                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Khung giờ bị trùng với lịch đã thêm.'))); return;
+                                        }
                                         setState(() {
                                           _availabilities.add({
                                             'dayOfWeek': _selectedDay,
@@ -1111,267 +1117,6 @@ class _ApplicationsAndScheduleViewState
 // =============================================================================
 // 4. MESSAGES / CONVERSATIONS VIEW (WITH QUICK REPLIES & ATTACHMENTS)
 // =============================================================================
-class ConversationsView extends StatefulWidget {
-  final MoreJobApi api;
-
-  const ConversationsView({super.key, required this.api});
-
-  @override
-  State<ConversationsView> createState() => _ConversationsViewState();
-}
-
-class _ConversationsViewState extends State<ConversationsView> {
-  bool _loading = true;
-  bool _sending = false;
-  List<dynamic> _conversations = [];
-  Map<String, dynamic>? _activeConversation;
-  List<dynamic> _messages = [];
-  final _msgCtrl = TextEditingController();
-
-  static const _quickReplies = [
-    'Em xin cảm ơn Quý công ty đã phản hồi hồ sơ của em ạ.',
-    'Em xác nhận có thể tham gia phỏng vấn theo khung giờ trên ạ.',
-    'Em xin gửi đính kèm bản CV PDF cập nhật mới nhất ạ.',
-  ];
-
-  @override
-  void initState() {
-    super.initState();
-    _loadConversations();
-  }
-
-  @override
-  void dispose() {
-    _msgCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _loadConversations() async {
-    setState(() => _loading = true);
-    try {
-      final res = await widget.api.get('/conversations/me');
-      _conversations = MoreJobApi.pageItems(res);
-      if (_conversations.isNotEmpty && _activeConversation == null) {
-        await _selectConversation(
-            _conversations.first as Map<String, dynamic>);
-      }
-    } catch (_) {
-      _conversations = [];
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _selectConversation(Map<String, dynamic> conv) async {
-    setState(() => _activeConversation = conv);
-    final id = conv['id'];
-    if (id == null) return;
-    try {
-      final res = await widget.api.get('/conversations/$id/messages');
-      setState(() => _messages = MoreJobApi.pageItems(res));
-      await widget.api.patch('/conversations/$id/read');
-    } catch (_) {}
-  }
-
-  Future<void> _sendMessage([String? preset]) async {
-    final text = (preset ?? _msgCtrl.text).trim();
-    if (text.isEmpty || _activeConversation == null) return;
-    if (preset == null) _msgCtrl.clear();
-
-    setState(() => _sending = true);
-    final id = _activeConversation!['id'];
-    try {
-      await widget.api.post(
-        '/conversations/$id/messages',
-        body: {'content': text, 'message': text},
-      );
-      await _selectConversation(_activeConversation!);
-    } catch (e) {
-      setState(() {
-        _messages.add({
-          'content': text,
-          'senderRole': 'STUDENT',
-          'createdAt': 'Vừa xong',
-        });
-      });
-    } finally {
-      if (mounted) setState(() => _sending = false);
-    }
-  }
-
-  Future<void> _sendAttachment() async {
-    if (_activeConversation == null) return;
-    final file = await FilePicker.pickFile();
-    if (file == null) return;
-
-    setState(() => _sending = true);
-    try {
-      final rawId = _activeConversation!['id'];
-      final convId = rawId is int ? rawId : int.tryParse('$rawId') ?? 0;
-      await widget.api.sendConversationAttachment(
-        conversationId: convId,
-        clientMessageId: 'msg_${DateTime.now().millisecondsSinceEpoch}',
-        file: file,
-      );
-      _msgCtrl.clear();
-      await _selectConversation(_activeConversation!);
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Lỗi gửi tệp đính kèm: $e')),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _sending = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_loading) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (_conversations.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.forum_outlined,
-                  size: 56, color: MoreJobColors.muted),
-              const SizedBox(height: 12),
-              const Text(
-                'Chưa có hội thoại với Nhà tuyển dụng',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
-              ),
-              const SizedBox(height: 6),
-              const Text(
-                'Khi nhà tuyển dụng liên hệ hoặc mời phỏng vấn, tin nhắn sẽ xuất hiện tại đây.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: MoreJobColors.muted, fontSize: 13),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    return Column(
-      children: [
-        // Horizontal conversation selector
-        Container(
-          height: 68,
-          color: Colors.white,
-          child: ListView.builder(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            itemCount: _conversations.length,
-            itemBuilder: (context, index) {
-              final c = _conversations[index] as Map<String, dynamic>;
-              final isSelected = _activeConversation?['id'] == c['id'];
-              final title = (c['employerName'] ??
-                      c['companyName'] ??
-                      c['title'] ??
-                      'Hội thoại #${c['id']}')
-                  .toString();
-              return Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: ChoiceChip(
-                  selected: isSelected,
-                  selectedColor: MoreJobColors.brandSoft,
-                  label: Text(title),
-                  onSelected: (_) => _selectConversation(c),
-                ),
-              );
-            },
-          ),
-        ),
-        const Divider(height: 1),
-        Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.all(16),
-            itemCount: _messages.length,
-            itemBuilder: (context, index) {
-              final m = _messages[index] as Map<String, dynamic>;
-              final isMe = m['senderRole'] == 'STUDENT' || m['isMine'] == true;
-              return Align(
-                alignment:
-                    isMe ? Alignment.centerRight : Alignment.centerLeft,
-                child: Container(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  padding: const EdgeInsets.all(12),
-                  constraints: const BoxConstraints(maxWidth: 300),
-                  decoration: BoxDecoration(
-                    color: isMe ? MoreJobColors.brand : Colors.white,
-                    borderRadius: BorderRadius.circular(14),
-                    border: isMe
-                        ? null
-                        : Border.all(color: MoreJobColors.border),
-                  ),
-                  child: Text(
-                    (m['content'] ?? m['message'] ?? '').toString(),
-                    style: TextStyle(
-                      color: isMe ? Colors.white : MoreJobColors.ink,
-                      fontSize: 13.5,
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-        // Quick replies
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          child: Row(
-            children: _quickReplies
-                .map(
-                  (q) => Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ActionChip(
-                      label: Text(q, style: const TextStyle(fontSize: 11.5)),
-                      onPressed: () => _sendMessage(q),
-                    ),
-                  ),
-                )
-                .toList(),
-          ),
-        ),
-        Container(
-          color: Colors.white,
-          padding: const EdgeInsets.fromLTRB(8, 8, 8, 12),
-          child: Row(
-            children: [
-              IconButton(
-                onPressed: _sending ? null : _sendAttachment,
-                icon: const Icon(Icons.attach_file, color: MoreJobColors.navy),
-              ),
-              Expanded(
-                child: TextField(
-                  controller: _msgCtrl,
-                  decoration: const InputDecoration(
-                    hintText: 'Nhập tin nhắn gửi Nhà tuyển dụng...',
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              IconButton.filled(
-                style: IconButton.styleFrom(
-                  backgroundColor: MoreJobColors.brand,
-                ),
-                onPressed: _sending ? null : () => _sendMessage(),
-                icon: const Icon(Icons.send, color: Colors.white),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 // =============================================================================
 // 5. STUDENT PROFILE + AVATAR UPLOAD + SKILLS + 4-STEP ONBOARDING WIZARD
 // =============================================================================
@@ -1379,12 +1124,18 @@ class StudentProfileEnhancedView extends StatefulWidget {
   final MoreJobApi api;
   final Map<String, dynamic>? initialProfile;
   final VoidCallback onProfileUpdated;
+  final VoidCallback? onNavigateJobs;
+  final VoidCallback? onNavigateCvStudio;
+  final VoidCallback? onNavigateAiInterview;
 
   const StudentProfileEnhancedView({
     super.key,
     required this.api,
     this.initialProfile,
     required this.onProfileUpdated,
+    this.onNavigateJobs,
+    this.onNavigateCvStudio,
+    this.onNavigateAiInterview,
   });
 
   @override
@@ -1395,6 +1146,19 @@ class StudentProfileEnhancedView extends StatefulWidget {
 class _StudentProfileEnhancedViewState
     extends State<StudentProfileEnhancedView> {
   bool _busy = false;
+
+  // Web parity Candidate Profile fields (/student-profiles/me)
+  late TextEditingController _desiredPositionCtrl;
+  late TextEditingController _desiredIndustryCtrl;
+  late TextEditingController _cityCtrl;
+  late TextEditingController _preferredDistrictCtrl;
+  late TextEditingController _employmentTypeCtrl;
+  late TextEditingController _priorityCriteriaCtrl;
+  late TextEditingController _expectedSalaryCtrl;
+  late TextEditingController _skillsTextCtrl;
+  late TextEditingController _workExpCtrl;
+
+  // Personal info & student legacy fields (/students/me)
   late TextEditingController _fullNameCtrl;
   late TextEditingController _phoneCtrl;
   late TextEditingController _uniCtrl;
@@ -1417,6 +1181,35 @@ class _StudentProfileEnhancedViewState
   void initState() {
     super.initState();
     final p = widget.initialProfile ?? {};
+
+    _desiredPositionCtrl = TextEditingController(
+      text: (p['desiredPosition'] ?? p['major'] ?? '').toString(),
+    );
+    _desiredIndustryCtrl = TextEditingController(
+      text: (p['desiredIndustry'] ?? '').toString(),
+    );
+    _cityCtrl = TextEditingController(
+      text: (p['city'] ?? p['preferredLocations'] ?? 'Hồ Chí Minh').toString(),
+    );
+    _preferredDistrictCtrl = TextEditingController(
+      text: (p['preferredDistrict'] ?? '').toString(),
+    );
+    _employmentTypeCtrl = TextEditingController(
+      text: (p['employmentType'] ?? 'Full-time').toString(),
+    );
+    _priorityCriteriaCtrl = TextEditingController(
+      text: (p['priorityCriteria'] ?? '').toString(),
+    );
+    _expectedSalaryCtrl = TextEditingController(
+      text: (p['expectedSalary'] != null) ? p['expectedSalary'].toString() : '',
+    );
+    _skillsTextCtrl = TextEditingController(
+      text: (p['skillsText'] ?? '').toString(),
+    );
+    _workExpCtrl = TextEditingController(
+      text: (p['workExperienceSummary'] ?? p['bio'] ?? '').toString(),
+    );
+
     _fullNameCtrl =
         TextEditingController(text: (p['fullName'] ?? '').toString());
     _phoneCtrl = TextEditingController(text: (p['phone'] ?? '').toString());
@@ -1425,22 +1218,34 @@ class _StudentProfileEnhancedViewState
     _bioCtrl = TextEditingController(text: (p['bio'] ?? '').toString());
     _gpaCtrl = TextEditingController(text: (p['gpa'] ?? '').toString());
     _gradYearCtrl =
-        TextEditingController(text: (p['graduationYear'] ?? '').toString());
+        TextEditingController(text: (p['academicYear'] ?? '').toString());
     _linkedinCtrl =
-        TextEditingController(text: (p['linkedinUrl'] ?? '').toString());
+        TextEditingController(text: (p['linkedinUrl'] ?? (p['socialLinks']?.toString().split('\n').first ?? '')).toString());
     _githubCtrl =
-        TextEditingController(text: (p['githubUrl'] ?? '').toString());
+        TextEditingController(text: (p['githubUrl'] ?? ((p['socialLinks']?.toString().split('\n').length ?? 0)>1 ? p['socialLinks'].toString().split('\n')[1] : '')).toString());
     _portfolioCtrl =
         TextEditingController(text: (p['portfolioUrl'] ?? '').toString());
     _locationsCtrl =
         TextEditingController(text: (p['preferredLocations'] ?? '').toString());
-    _openToWork = p['openToWork'] != false;
+    _openToWork = p['availableForWork'] != false;
     _avatarUrl = p['avatarUrl']?.toString();
+
+    _loadStudentProfile();
     _loadSkills();
   }
 
   @override
   void dispose() {
+    _desiredPositionCtrl.dispose();
+    _desiredIndustryCtrl.dispose();
+    _cityCtrl.dispose();
+    _preferredDistrictCtrl.dispose();
+    _employmentTypeCtrl.dispose();
+    _priorityCriteriaCtrl.dispose();
+    _expectedSalaryCtrl.dispose();
+    _skillsTextCtrl.dispose();
+    _workExpCtrl.dispose();
+
     _fullNameCtrl.dispose();
     _phoneCtrl.dispose();
     _uniCtrl.dispose();
@@ -1454,6 +1259,59 @@ class _StudentProfileEnhancedViewState
     _locationsCtrl.dispose();
     _newSkillCtrl.dispose();
     super.dispose();
+  }
+
+  int get _completedChecksCount {
+    int count = 0;
+    if (_desiredPositionCtrl.text.trim().isNotEmpty) count++;
+    if (_desiredIndustryCtrl.text.trim().isNotEmpty) count++;
+    if (_cityCtrl.text.trim().isNotEmpty) count++;
+    if (_preferredDistrictCtrl.text.trim().isNotEmpty) count++;
+    if (_employmentTypeCtrl.text.trim().isNotEmpty) count++;
+    if (_skillsTextCtrl.text.trim().isNotEmpty) count++;
+    if (_workExpCtrl.text.trim().isNotEmpty) count++;
+    return count;
+  }
+
+  int get _profileProgressPercentage {
+    return (_completedChecksCount * 100 ~/ 7).clamp(0, 100);
+  }
+
+  Future<void> _loadStudentProfile() async {
+    try {
+      final res = await widget.api.get('/student-profiles/me');
+      if (res is Map<String, dynamic> && mounted) {
+        setState(() {
+          if (_desiredPositionCtrl.text.isEmpty && res['desiredPosition'] != null) {
+            _desiredPositionCtrl.text = res['desiredPosition'].toString();
+          }
+          if (_desiredIndustryCtrl.text.isEmpty && res['desiredIndustry'] != null) {
+            _desiredIndustryCtrl.text = res['desiredIndustry'].toString();
+          }
+          if (_cityCtrl.text.isEmpty && res['city'] != null) {
+            _cityCtrl.text = res['city'].toString();
+          }
+          if (_preferredDistrictCtrl.text.isEmpty && res['preferredDistrict'] != null) {
+            _preferredDistrictCtrl.text = res['preferredDistrict'].toString();
+          }
+          if (_employmentTypeCtrl.text.isEmpty && res['employmentType'] != null) {
+            _employmentTypeCtrl.text = res['employmentType'].toString();
+          }
+          if (_priorityCriteriaCtrl.text.isEmpty && res['priorityCriteria'] != null) {
+            _priorityCriteriaCtrl.text = res['priorityCriteria'].toString();
+          }
+          if (_expectedSalaryCtrl.text.isEmpty && res['expectedSalary'] != null) {
+            _expectedSalaryCtrl.text = res['expectedSalary'].toString();
+          }
+          if (_skillsTextCtrl.text.isEmpty && res['skillsText'] != null) {
+            _skillsTextCtrl.text = res['skillsText'].toString();
+          }
+          if (_workExpCtrl.text.isEmpty && res['workExperienceSummary'] != null) {
+            _workExpCtrl.text = res['workExperienceSummary'].toString();
+          }
+        });
+      }
+    } catch (_) {}
   }
 
   Future<void> _loadSkills() async {
@@ -1511,10 +1369,17 @@ class _StudentProfileEnhancedViewState
   Future<void> _saveProfileAndSkills() async {
     setState(() => _busy = true);
     try {
-      await widget.api.put(
-        '/students/me',
-        body: {
-          'fullName': _fullNameCtrl.text.trim(),
+      await widget.api.patch('/student-profiles/me', body:{
+            'desiredPosition': _desiredPositionCtrl.text.trim(),
+            'desiredIndustry': _desiredIndustryCtrl.text.trim(),
+            'city': _cityCtrl.text.trim(),
+            'preferredDistrict': _preferredDistrictCtrl.text.trim(),
+            'employmentType': _employmentTypeCtrl.text.trim(),
+            'priorityCriteria': _priorityCriteriaCtrl.text.trim(),
+            if (int.tryParse(_expectedSalaryCtrl.text.trim()) != null)
+              'expectedSalary': int.parse(_expectedSalaryCtrl.text.trim()),
+            'skillsText': _skillsTextCtrl.text.trim(),
+            'workExperienceSummary': _workExpCtrl.text.trim(),
           'phone': _phoneCtrl.text.trim(),
           'university': _uniCtrl.text.trim(),
           'major': _majorCtrl.text.trim(),
@@ -1522,21 +1387,19 @@ class _StudentProfileEnhancedViewState
           if (double.tryParse(_gpaCtrl.text.trim()) != null)
             'gpa': double.parse(_gpaCtrl.text.trim()),
           if (int.tryParse(_gradYearCtrl.text.trim()) != null)
-            'graduationYear': int.parse(_gradYearCtrl.text.trim()),
-          'linkedinUrl': _linkedinCtrl.text.trim(),
-          'githubUrl': _githubCtrl.text.trim(),
+            'academicYear': int.parse(_gradYearCtrl.text.trim()),
+          'socialLinks':[_linkedinCtrl.text.trim(),_githubCtrl.text.trim()].where((v)=>v.isNotEmpty).join('\n'),
           'portfolioUrl': _portfolioCtrl.text.trim(),
-          'preferredLocations': _locationsCtrl.text.trim(),
-          'openToWork': _openToWork,
+                    'availableForWork': _openToWork,
           if (_avatarUrl != null) 'avatarUrl': _avatarUrl,
-        },
-      );
-      try {
+      });
+
+      // 3. Sync /students/me/skills
         await widget.api.put(
           '/students/me/skills',
-          body: {'skills': _skills},
+          body: {'skills': _skills.map((s)=>s['name']).where((s)=>s!=null && s.isNotEmpty).toList()},
         );
-      } catch (_) {}
+
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -1582,244 +1445,769 @@ class _StudentProfileEnhancedViewState
 
   @override
   Widget build(BuildContext context) {
+    final progress = _profileProgressPercentage;
+    final name = _fullNameCtrl.text.isEmpty
+        ? 'Ứng viên MoreJob'
+        : _fullNameCtrl.text;
+    final targetPosition = _desiredPositionCtrl.text.trim().isEmpty
+        ? 'Thêm vị trí bạn muốn theo đuổi'
+        : _desiredPositionCtrl.text.trim();
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              children: [
-                Row(
+        // Page Title & Header
+        const Text(
+          'KHÔNG GIAN CỦA BẠN',
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 1.5,
+            color: MoreJobColors.brand,
+          ),
+        ),
+        const SizedBox(height: 2),
+        const Text(
+          'Hồ sơ cá nhân',
+          style: TextStyle(
+            fontSize: 22,
+            fontWeight: FontWeight.w900,
+            color: MoreJobColors.ink,
+          ),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'Kể câu chuyện của bạn. Định hình cơ hội tiếp theo.',
+          style: TextStyle(fontSize: 13, color: MoreJobColors.muted),
+        ),
+        const SizedBox(height: 14),
+
+        // Hero Card matching CandidateProfileHero
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: MoreJobColors.cardBorder),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x0C0F3560),
+                blurRadius: 14,
+                offset: Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Top decorative banner
+              Container(
+                height: 90,
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [Color(0xFF0F172A), Color(0xFF1E3A5F), Color(0xFF4C1D95)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(21)),
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    GestureDetector(
-                      onTap: _busy ? null : _uploadAvatar,
-                      child: CircleAvatar(
-                        radius: 32,
-                        backgroundColor: MoreJobColors.brandSoft,
-                        child: const Icon(
-                          Icons.camera_alt_outlined,
-                          color: MoreJobColors.brand,
-                          size: 26,
-                        ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(99),
                       ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      child: const Row(
                         children: [
+                          Icon(Icons.stars_rounded, color: Colors.white, size: 14),
+                          SizedBox(width: 4),
                           Text(
-                            _fullNameCtrl.text.isEmpty
-                                ? 'Hồ sơ Ứng viên MoreJob'
-                                : _fullNameCtrl.text,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 17,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          const Text(
-                            'Nhấn vào biểu tượng máy ảnh để tải Avatar mới',
+                            'Chương tiếp theo của bạn',
                             style: TextStyle(
-                              fontSize: 12,
-                              color: MoreJobColors.muted,
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
                         ],
                       ),
                     ),
-                    OutlinedButton.icon(
-                      onPressed: _openOnboardingWizard,
-                      icon: const Icon(Icons.auto_fix_high, size: 16),
-                      label: const Text('Onboarding 4 bước'),
+                    const Text(
+                      'Mỗi kỹ năng mở ra một khả năng.',
+                      style: TextStyle(color: Colors.white70, fontSize: 11.5),
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  value: _openToWork,
-                  activeThumbColor: MoreJobColors.green,
-                  title: const Text(
-                    'Trạng thái Open To Work (Cho phép NTD săn đón)',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
-                  ),
-                  onChanged: (v) => setState(() => _openToWork = v),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Thông tin cá nhân & Học vấn',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _fullNameCtrl,
-                  decoration: const InputDecoration(labelText: 'Họ và tên'),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _phoneCtrl,
-                  decoration: const InputDecoration(labelText: 'Số điện thoại'),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _uniCtrl,
-                  decoration:
-                      const InputDecoration(labelText: 'Trường Đại học / Cao đẳng'),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _majorCtrl,
-                  decoration: const InputDecoration(labelText: 'Chuyên ngành'),
-                ),
-                const SizedBox(height: 10),
-                Row(
+              ),
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _gpaCtrl,
-                        decoration:
-                            const InputDecoration(labelText: 'GPA (Hệ 4.0)'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: _gradYearCtrl,
-                        decoration:
-                            const InputDecoration(labelText: 'Năm tốt nghiệp'),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _locationsCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Khu vực làm việc mong muốn (TP.HCM, Hà Nội...)',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _bioCtrl,
-                  maxLines: 3,
-                  decoration: const InputDecoration(
-                    labelText: 'Giới thiệu bản thân & Định hướng nghề nghiệp',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _linkedinCtrl,
-                  decoration: const InputDecoration(labelText: 'LinkedIn URL'),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _githubCtrl,
-                  decoration: const InputDecoration(labelText: 'GitHub URL'),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _portfolioCtrl,
-                  decoration: const InputDecoration(labelText: 'Portfolio URL'),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        // Skills Management Card (/students/me/skills)
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Hồ sơ Kỹ năng chuyên môn (/students/me/skills)',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      flex: 2,
-                      child: TextField(
-                        controller: _newSkillCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Thêm kỹ năng (VD: Flutter, Spring Boot)',
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        GestureDetector(
+                          onTap: _busy ? null : _uploadAvatar,
+                          child: CircleAvatar(
+                            radius: 34,
+                            backgroundColor: MoreJobColors.brandSoft,
+                            backgroundImage: _avatarUrl != null
+                                ? NetworkImage(_avatarUrl!)
+                                : null,
+                            child: _avatarUrl == null
+                                ? const Icon(
+                                    Icons.camera_alt_outlined,
+                                    color: MoreJobColors.brand,
+                                    size: 28,
+                                  )
+                                : null,
+                          ),
                         ),
-                      ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                name,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 19,
+                                  color: MoreJobColors.ink,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                targetPosition,
+                                style: const TextStyle(
+                                  color: MoreJobColors.brand,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: _newSkillLevel,
-                        decoration: const InputDecoration(labelText: 'Mức độ'),
-                        items: const [
-                          DropdownMenuItem(
-                              value: 'BEGINNER', child: Text('Cơ bản')),
-                          DropdownMenuItem(
-                              value: 'INTERMEDIATE', child: Text('Khá')),
-                          DropdownMenuItem(
-                              value: 'ADVANCED', child: Text('Thành thạo')),
-                        ],
-                        onChanged: (v) =>
-                            setState(() => _newSkillLevel = v ?? 'ADVANCED'),
-                      ),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 6,
+                      children: [
+                        if (_cityCtrl.text.trim().isNotEmpty)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.location_on_outlined, size: 14, color: MoreJobColors.muted),
+                              const SizedBox(width: 4),
+                              Text(_cityCtrl.text.trim(), style: const TextStyle(fontSize: 12, color: MoreJobColors.muted)),
+                            ],
+                          ),
+                        if (_uniCtrl.text.trim().isNotEmpty)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.school_outlined, size: 14, color: MoreJobColors.muted),
+                              const SizedBox(width: 4),
+                              Text(_uniCtrl.text.trim(), style: const TextStyle(fontSize: 12, color: MoreJobColors.muted)),
+                            ],
+                          ),
+                      ],
                     ),
-                    IconButton(
-                      onPressed: () {
-                        final name = _newSkillCtrl.text.trim();
-                        if (name.isEmpty) return;
-                        setState(() {
-                          _skills.add({'name': name, 'level': _newSkillLevel});
-                          _newSkillCtrl.clear();
-                        });
-                      },
-                      icon: const Icon(Icons.add_circle,
-                          color: MoreJobColors.brand),
+                    const Divider(height: 20),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          children: [
+                            Switch(
+                              value: _openToWork,
+                              activeThumbColor: MoreJobColors.green,
+                              onChanged: (v) => setState(() => _openToWork = v),
+                            ),
+                            const Text(
+                              'Open To Work',
+                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                            ),
+                          ],
+                        ),
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            side: const BorderSide(color: MoreJobColors.brand),
+                            foregroundColor: MoreJobColors.brand,
+                          ),
+                          onPressed: _openOnboardingWizard,
+                          icon: const Icon(Icons.auto_fix_high, size: 14),
+                          label: const Text('Onboarding 4 bước', style: TextStyle(fontSize: 12)),
+                        ),
+                      ],
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: _skills.asMap().entries.map((entry) {
-                    final idx = entry.key;
-                    final s = entry.value;
-                    return Chip(
-                      label: Text('${s['name']} (${s['level']})'),
-                      onDeleted: () => setState(() => _skills.removeAt(idx)),
-                    );
-                  }).toList(),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // Candidate Profile Summary & Progress Card matching CandidateProfileSummary
+        Container(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: MoreJobColors.cardBorder),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Tiến độ hoàn thiện hồ sơ',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: MoreJobColors.ink),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: MoreJobColors.brandSoft,
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: Text(
+                      '$progress%',
+                      style: const TextStyle(
+                        color: MoreJobColors.brand,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Đã điền $_completedChecksCount/7 mục gợi ý. Tiến độ này giúp hồ sơ bạn nổi bật hơn trong kết quả matching.',
+                style: const TextStyle(fontSize: 12, color: MoreJobColors.muted),
+              ),
+              const SizedBox(height: 10),
+              LinearProgressIndicator(
+                value: (progress / 100).clamp(0.0, 1.0),
+                minHeight: 8,
+                borderRadius: BorderRadius.circular(99),
+                backgroundColor: const Color(0xFFF1F5F9),
+                color: MoreJobColors.brand,
+              ),
+              const SizedBox(height: 14),
+              // Checklist
+              _buildProgressCheckItem('Vị trí muốn tìm', _desiredPositionCtrl.text.trim().isNotEmpty),
+              _buildProgressCheckItem('Lĩnh vực mong muốn', _desiredIndustryCtrl.text.trim().isNotEmpty),
+              _buildProgressCheckItem('Thành phố muốn làm việc', _cityCtrl.text.trim().isNotEmpty),
+              _buildProgressCheckItem('Khu vực ưu tiên', _preferredDistrictCtrl.text.trim().isNotEmpty),
+              _buildProgressCheckItem('Hình thức làm việc', _employmentTypeCtrl.text.trim().isNotEmpty),
+              _buildProgressCheckItem('Kỹ năng hiện có', _skillsTextCtrl.text.trim().isNotEmpty),
+              _buildProgressCheckItem('Kinh nghiệm & dự án', _workExpCtrl.text.trim().isNotEmpty),
+              const Divider(height: 22),
+              const Text(
+                'Tiếp tục hành trình của bạn:',
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: MoreJobColors.ink),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        side: const BorderSide(color: Color(0xFFE2E8F0)),
+                      ),
+                      onPressed: widget.onNavigateCvStudio,
+                      child: const Text('CV Studio', style: TextStyle(fontSize: 11.5, color: MoreJobColors.ink)),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        side: const BorderSide(color: Color(0xFFE2E8F0)),
+                      ),
+                      onPressed: widget.onNavigateJobs,
+                      child: const Text('Tìm việc', style: TextStyle(fontSize: 11.5, color: MoreJobColors.ink)),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        side: const BorderSide(color: Color(0xFFE2E8F0)),
+                      ),
+                      onPressed: widget.onNavigateAiInterview,
+                      child: const Text('Phỏng vấn AI', style: TextStyle(fontSize: 11.5, color: MoreJobColors.ink)),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // Form Section 1: Định hướng nghề nghiệp
+        _buildFormSection(
+          title: 'Định hướng nghề nghiệp',
+          subtitle: 'Bạn muốn làm gì và ở đâu? Bắt đầu từ điều mình quan tâm.',
+          icon: Icons.track_changes_rounded,
+          children: [
+            TextField(
+              controller: _desiredPositionCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Vị trí muốn tìm',
+                hintText: 'Ví dụ: Thiết kế thời trang, Frontend Developer...',
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _desiredIndustryCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Lĩnh vực mong muốn',
+                hintText: 'Thời trang, công nghệ thông tin, kinh doanh...',
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _cityCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Thành phố làm việc',
+                      hintText: 'Hồ Chí Minh, Hà Nội...',
+                    ),
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _preferredDistrictCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Khu vực / Quận ưu tiên',
+                      hintText: 'Thủ Đức, Quận 1...',
+                    ),
+                    onChanged: (_) => setState(() {}),
+                  ),
                 ),
               ],
             ),
-          ),
+          ],
+        ),
+        const SizedBox(height: 14),
+
+        // Form Section 2: Thế mạnh của bạn
+        _buildFormSection(
+          title: 'Thế mạnh của bạn',
+          subtitle: 'Kỹ năng, dự án và trải nghiệm làm nên dấu ấn riêng của bạn.',
+          icon: Icons.stars_rounded,
+          children: [
+            TextField(
+              controller: _skillsTextCtrl,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                labelText: 'Kỹ năng hiện có',
+                hintText: 'Chuyên môn, công cụ, ngoại ngữ... phân cách bằng dấu phẩy',
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _workExpCtrl,
+              maxLines: 3,
+              decoration: const InputDecoration(
+                labelText: 'Kinh nghiệm thực tế & dự án',
+                hintText: 'Chia sẻ công việc, đồ án hoặc dự án: bạn đã làm gì và kết quả ra sao?',
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+
+        // Form Section 3: Công việc theo cách của bạn
+        _buildFormSection(
+          title: 'Công việc theo cách của bạn',
+          subtitle: 'Thêm mong muốn để có cơ sở đối chiếu với cơ hội tuyển dụng.',
+          icon: Icons.business_center_outlined,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _employmentTypeCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Hình thức làm việc',
+                      hintText: 'Full-time, Part-time, Remote...',
+                    ),
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _expectedSalaryCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Mức lương (VNĐ/tháng)',
+                      hintText: '10000000',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _priorityCriteriaCtrl,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                labelText: 'Điều bạn ưu tiên',
+                hintText: 'Môi trường học hỏi, lộ trình thăng tiến, giờ giấc linh hoạt...',
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+
+        // Form Section 4: Thông tin cá nhân & Học vấn
+        _buildFormSection(
+          title: 'Thông tin cá nhân & Học vấn',
+          subtitle: 'Thông tin liên hệ và quá trình đào tạo.',
+          icon: Icons.school_outlined,
+          children: [
+            TextField(
+              controller: _fullNameCtrl, readOnly:true,
+              decoration: const InputDecoration(labelText: 'Họ và tên tài khoản'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _phoneCtrl,
+              decoration: const InputDecoration(labelText: 'Số điện thoại'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _uniCtrl,
+              decoration: const InputDecoration(labelText: 'Trường Đại học / Cao đẳng'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _majorCtrl,
+              decoration: const InputDecoration(labelText: 'Chuyên ngành'),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _gpaCtrl,
+                    decoration: const InputDecoration(labelText: 'GPA (Hệ 4.0)'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _gradYearCtrl,
+                    decoration: const InputDecoration(labelText: 'Niên khóa'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _linkedinCtrl,
+              decoration: const InputDecoration(labelText: 'LinkedIn URL'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _githubCtrl,
+              decoration: const InputDecoration(labelText: 'GitHub URL'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _portfolioCtrl,
+              decoration: const InputDecoration(labelText: 'Portfolio URL'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+
+        // Form Section 5: Thẻ kỹ năng chuyên môn (/students/me/skills)
+        _buildFormSection(
+          title: 'Kỹ năng chuyên môn',
+          subtitle: 'Khai báo các kỹ năng và mức độ thành thạo để AI đối chiếu JD.',
+          icon: Icons.military_tech_outlined,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  flex: 2,
+                  child: TextField(
+                    controller: _newSkillCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Thêm kỹ năng (VD: Flutter, Spring Boot)',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _newSkillLevel, isExpanded:true,
+                    decoration: const InputDecoration(labelText: 'Mức độ'),
+                    items: const [
+                      DropdownMenuItem(value: 'BEGINNER', child: Text('Cơ bản')),
+                      DropdownMenuItem(value: 'INTERMEDIATE', child: Text('Khá')),
+                      DropdownMenuItem(value: 'ADVANCED', child: Text('Thành thạo')),
+                    ],
+                    onChanged: (v) =>
+                        setState(() => _newSkillLevel = v ?? 'ADVANCED'),
+                  ),
+                ),
+                IconButton(
+                  onPressed: () {
+                    final name = _newSkillCtrl.text.trim();
+                    if (name.isEmpty) return;
+                    setState(() {
+                      _skills.add({'name': name, 'level': _newSkillLevel});
+                      _newSkillCtrl.clear();
+                    });
+                  },
+                  icon: const Icon(Icons.add_circle, color: MoreJobColors.brand),
+                ),
+              ],
+            ),
+            if (_skills.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: _skills.asMap().entries.map((entry) {
+                  final idx = entry.key;
+                  final s = entry.value;
+                  return Chip(
+                    label: Text('${s['name']} (${s['level']})'),
+                    onDeleted: () => setState(() => _skills.removeAt(idx)),
+                  );
+                }).toList(),
+              ),
+            ],
+          ],
         ),
         const SizedBox(height: 16),
+
+        // Save Button
         SizedBox(
           width: double.infinity,
           child: ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+            ),
             onPressed: _busy ? null : _saveProfileAndSkills,
-            icon: const Icon(Icons.save),
-            label: Text(_busy ? 'Đang lưu...' : 'Lưu toàn bộ Hồ sơ & Kỹ năng'),
+            icon: const Icon(Icons.save_outlined),
+            label: Text(
+              _busy ? 'Đang lưu hồ sơ...' : 'Lưu toàn bộ Hồ sơ & Kỹ năng',
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+            ),
           ),
         ),
+        const SizedBox(height: 24),
+
+        // Candidate Profile Tools matching web CandidateProfileTools
+        _buildCandidateProfileTools(context),
         const SizedBox(height: 30),
       ],
+    );
+  }
+
+  Widget _buildProgressCheckItem(String label, bool completed) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        children: [
+          Icon(
+            completed ? Icons.check_circle : Icons.radio_button_unchecked,
+            size: 16,
+            color: completed ? MoreJobColors.green : const Color(0xFFCBD5E1),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: completed ? FontWeight.w700 : FontWeight.w500,
+              color: completed ? MoreJobColors.ink : MoreJobColors.muted,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFormSection({
+    required String title,
+    required String subtitle,
+    required IconData icon,
+    required List<Widget> children,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: MoreJobColors.cardBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: MoreJobColors.brandSoft,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icon, color: MoreJobColors.brand, size: 20),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: MoreJobColors.ink,
+                      ),
+                    ),
+                    Text(
+                      subtitle,
+                      style: const TextStyle(fontSize: 11.5, color: MoreJobColors.muted),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const Divider(height: 24),
+          ...children,
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCandidateProfileTools(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: MoreJobColors.cardBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: MoreJobColors.brandSoft,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(Icons.build_rounded, color: MoreJobColors.brand, size: 20),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'BỘ CÔNG CỤ CỦA BẠN',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1.2,
+                        color: MoreJobColors.brand,
+                      ),
+                    ),
+                    SizedBox(height: 2),
+                    Text(
+                      'Khám phá bản thân & chuẩn bị ứng tuyển',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: MoreJobColors.ink,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Trắc nghiệm tính cách, tính lương và tiện ích nghề nghiệp ngay từ hồ sơ cá nhân.',
+            style: TextStyle(fontSize: 12.5, color: MoreJobColors.muted),
+          ),
+          const SizedBox(height: 14),
+          ...utilityTools.map((tool) {
+            return Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: const BorderSide(color: Color(0xFFF1F5F9)),
+              ),
+              color: const Color(0xFFF8FAFC),
+              child: ListTile(
+                leading: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Icon(tool.icon, color: MoreJobColors.brand, size: 20),
+                ),
+                title: Text(
+                  tool.label,
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  tool.description,
+                  style: const TextStyle(fontSize: 11, color: MoreJobColors.muted),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 13, color: MoreJobColors.muted),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => UtilityDetailPage(tool: tool)),
+                ),
+              ),
+            );
+          }),
+        ],
+      ),
     );
   }
 }
@@ -1850,6 +2238,7 @@ class _OnboardingWizardSheetState extends State<_OnboardingWizardSheet> {
   late TextEditingController _locCtrl;
   String _jobType = 'FULL_TIME';
   bool _submitting = false;
+  bool _termsAccepted = false;
 
   @override
   void initState() {
@@ -1874,6 +2263,7 @@ class _OnboardingWizardSheetState extends State<_OnboardingWizardSheet> {
   }
 
   Future<void> _submitOnboarding() async {
+    if(!_termsAccepted) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Vui lòng đồng ý điều khoản sử dụng.'))); return; }
     setState(() => _submitting = true);
     try {
       await widget.api.post(
@@ -1881,16 +2271,17 @@ class _OnboardingWizardSheetState extends State<_OnboardingWizardSheet> {
         body: {
           'major': _roleCtrl.text.trim(),
           'university': _uniCtrl.text.trim(),
-          'preferredLocations': _locCtrl.text.trim(),
-          'preferredJobTypes': _jobType,
+          'city': _locCtrl.text.trim(),
+          'desiredPosition': _roleCtrl.text.trim(),
+          'employmentType': _jobType,
+          'termsAccepted': _termsAccepted,
           'openToWork': true,
         },
       );
       widget.onCompleted();
       if (mounted) Navigator.pop(context);
-    } catch (_) {
-      widget.onCompleted();
-      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Chưa hoàn tất thiết lập: $e')));
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -1960,6 +2351,7 @@ class _OnboardingWizardSheetState extends State<_OnboardingWizardSheet> {
                 labelText: 'Bước 4: Thành phố làm việc ưu tiên',
               ),
             ),
+          if(_step==3) CheckboxListTile(value:_termsAccepted,onChanged:(v)=>setState(()=>_termsAccepted=v??false),title:const Text('Tôi đồng ý điều khoản sử dụng và xử lý dữ liệu hồ sơ.')),
           const SizedBox(height: 20),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
