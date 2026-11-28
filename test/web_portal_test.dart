@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:more_job_fem/api.dart';
@@ -17,12 +19,14 @@ class _FakeWebSessionSource implements WebSessionSource {
   String? refreshToken;
 
   final Map<String, dynamic>? _sessionUser;
+  int adoptCalls = 0;
 
   @override
   Map<String, dynamic>? webSessionUser() => _sessionUser;
 
   @override
   Future<void> adoptTokens(String accessToken, String refreshToken) async {
+    adoptCalls++;
     this.accessToken = accessToken;
     this.refreshToken = refreshToken;
   }
@@ -144,4 +148,143 @@ void main() {
     expect(find.text('Tìm việc và so khớp CV'), findsOneWidget);
     expect(find.textContaining('tự động sử dụng phiên đăng nhập'), findsOneWidget);
   });
+
+  test(
+    'buildTokenSyncHookScript includes channel name, both keys, and idempotence guard',
+    () {
+      final script = buildTokenSyncHookScript();
+      expect(script, contains(authBridgeChannelName));
+      expect(script, contains('MoreJobAuthBridge'));
+      expect(script, contains('"morejob_access_token"'));
+      expect(script, contains('"morejob_refresh_token"'));
+      expect(script, contains('__moreJobAuthBridgeInstalled'));
+      expect(script, contains('setTimeout'));
+    },
+  );
+
+  test(
+    'parseTokenSyncMessage accepts valid messages and rejects invalid inputs',
+    () {
+      final valid = parseTokenSyncMessage(
+        jsonEncode({
+          'type': 'tokens',
+          'accessToken': 'new-access',
+          'refreshToken': 'new-refresh',
+        }),
+      );
+      expect(valid, isNotNull);
+      expect(valid!.accessToken, 'new-access');
+      expect(valid.refreshToken, 'new-refresh');
+
+      expect(parseTokenSyncMessage('not json'), isNull);
+      expect(parseTokenSyncMessage('[]'), isNull);
+      expect(
+        parseTokenSyncMessage(
+          jsonEncode({
+            'type': 'logout',
+            'accessToken': 'a',
+            'refreshToken': 'b',
+          }),
+        ),
+        isNull,
+      );
+      expect(
+        parseTokenSyncMessage(
+          jsonEncode({
+            'type': 'tokens',
+            'accessToken': '',
+            'refreshToken': 'b',
+          }),
+        ),
+        isNull,
+      );
+      expect(
+        parseTokenSyncMessage(
+          jsonEncode({
+            'type': 'tokens',
+            'accessToken': 'a',
+            'refreshToken': '   ',
+          }),
+        ),
+        isNull,
+      );
+      expect(
+        parseTokenSyncMessage(
+          jsonEncode({
+            'type': 'tokens',
+            'accessToken': 123,
+            'refreshToken': 'b',
+          }),
+        ),
+        isNull,
+      );
+    },
+  );
+
+  test(
+    'handleTokenSyncMessage adopts tokens only on trusted origin when changed',
+    () async {
+      final session = _FakeWebSessionSource(
+        accessToken: 'access-1',
+        refreshToken: 'refresh-1',
+      );
+      final samePayload = jsonEncode({
+        'type': 'tokens',
+        'accessToken': 'access-1',
+        'refreshToken': 'refresh-1',
+      });
+      final rotatedPayload = jsonEncode({
+        'type': 'tokens',
+        'accessToken': 'access-2',
+        'refreshToken': 'refresh-2',
+      });
+
+      // Unchanged tokens: should not adopt.
+      expect(
+        await handleTokenSyncMessage(
+          rawMessage: samePayload,
+          currentUrl: '$webBaseUrl/users?view=jobs',
+          session: session,
+        ),
+        isFalse,
+      );
+      expect(session.adoptCalls, 0);
+
+      // Untrusted origin: must ignore even if tokens changed.
+      expect(
+        await handleTokenSyncMessage(
+          rawMessage: rotatedPayload,
+          currentUrl: 'https://pay.payos.vn/web/checkout',
+          session: session,
+        ),
+        isFalse,
+      );
+      expect(session.adoptCalls, 0);
+      expect(session.accessToken, 'access-1');
+
+      // Trusted origin with rotated tokens: adopts once.
+      expect(
+        await handleTokenSyncMessage(
+          rawMessage: rotatedPayload,
+          currentUrl: '$webBaseUrl/users?view=jobs',
+          session: session,
+        ),
+        isTrue,
+      );
+      expect(session.adoptCalls, 1);
+      expect(session.accessToken, 'access-2');
+      expect(session.refreshToken, 'refresh-2');
+
+      // Repeating the same rotated tokens: no second adopt call.
+      expect(
+        await handleTokenSyncMessage(
+          rawMessage: rotatedPayload,
+          currentUrl: '$webBaseUrl/users?view=jobs',
+          session: session,
+        ),
+        isFalse,
+      );
+      expect(session.adoptCalls, 1);
+    },
+  );
 }
