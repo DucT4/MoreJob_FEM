@@ -189,16 +189,63 @@ void main() {
     expect(interviewPos, 'Thực tập sinh thiết kế giày');
   });
 
-  testWidgets('UtilitiesHubPage renders all 9 career utilities', (tester) async {
+  testWidgets('UtilitiesHubPage renders all 10 career utilities', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: MoreJobTheme.lightTheme,
         home: const UtilitiesHubPage(),
       ),
     );
-    expect(utilityTools.length, 9);
+    expect(utilityTools.length, 10);
     expect(find.text('Hiểu bản thân. Chủ động sự nghiệp.'), findsOneWidget);
     expect(find.text('Trắc nghiệm tính cách MBTI'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Thần số học vui'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Thần số học vui'), findsOneWidget);
+  });
+
+  testWidgets('NumerologyView calculates profile and displays disclaimer',
+      (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final numerologyTool =
+        utilityTools.firstWhere((t) => t.id == 'numerology');
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: MoreJobTheme.lightTheme,
+        home: UtilityDetailPage(tool: numerologyTool),
+      ),
+    );
+
+    await tester.enterText(
+      find.byKey(const Key('numerology_full_name_field')),
+      'Nguyễn Minh Anh',
+    );
+    await tester.enterText(
+      find.byKey(const Key('numerology_birth_date_field')),
+      '2001-12-25',
+    );
+    await tester.tap(find.text('Xem con số của mình'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Người kiến tạo'), findsOneWidget);
+    expect(
+      find.text(
+        'Nhắc nhẹ: Thần số học không phải phương pháp khoa học hay công cụ hướng nghiệp. '
+        'Hãy xem đây là nội dung giải trí để gợi mở suy ngẫm; đừng dùng kết quả để '
+        'quyết định nghề nghiệp, sức khỏe, tài chính hoặc đánh giá một con người.',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('CvStudioPage, AiInterviewPage, BillingPricingPage & AdminPortalPage render',

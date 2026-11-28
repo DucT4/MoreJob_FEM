@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'numerology.dart';
 import 'theme.dart';
 
 // ============================================================================
@@ -1174,6 +1175,14 @@ const List<UtilityMeta> utilityTools = [
     icon: Icons.lightbulb_outline,
   ),
   UtilityMeta(
+    id: 'numerology',
+    label: 'Thần số học vui',
+    category: 'Khám phá bản thân',
+    description:
+        'Nhập họ tên và ngày sinh để mở bản đồ con số mini mang tính giải trí.',
+    icon: Icons.auto_awesome_outlined,
+  ),
+  UtilityMeta(
     id: 'gross-net',
     label: 'Tính lương Gross - Net',
     category: 'Lương & bảo hiểm',
@@ -1372,6 +1381,9 @@ class UtilityDetailPage extends StatelessWidget {
         break;
       case 'mi':
         content = const PersonalityQuizView(type: 'mi');
+        break;
+      case 'numerology':
+        content = const NumerologyView();
         break;
       case 'gross-net':
         content = const SalaryCalculatorView(taxOnly: false);
@@ -2647,4 +2659,515 @@ class _BankCvToolViewState extends State<BankCvToolView> {
       ],
     ),
   );
+}
+
+// ============================================================================
+// 7. NUMEROLOGY TOOL VIEW
+// ============================================================================
+
+const String numerologyDisclaimerText =
+    'Nhắc nhẹ: Thần số học không phải phương pháp khoa học hay công cụ hướng nghiệp. '
+    'Hãy xem đây là nội dung giải trí để gợi mở suy ngẫm; đừng dùng kết quả để '
+    'quyết định nghề nghiệp, sức khỏe, tài chính hoặc đánh giá một con người.';
+
+class NumerologyView extends StatefulWidget {
+  const NumerologyView({
+    super.key,
+    this.initialFullName,
+    this.initialBirthDate,
+  });
+
+  final String? initialFullName;
+  final String? initialBirthDate;
+
+  @override
+  State<NumerologyView> createState() => _NumerologyViewState();
+}
+
+class _NumerologyViewState extends State<NumerologyView> {
+  late final TextEditingController fullNameCtrl = TextEditingController(
+    text: widget.initialFullName ?? '',
+  );
+  late final TextEditingController birthDateCtrl = TextEditingController(
+    text: widget.initialBirthDate ?? '',
+  );
+
+  String? fullNameError;
+  String? birthDateError;
+  NumerologyResult? result;
+
+  static final RegExp _isoDatePattern = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
+
+  @override
+  void dispose() {
+    fullNameCtrl.dispose();
+    birthDateCtrl.dispose();
+    super.dispose();
+  }
+
+  DateTime? _parseBirthDate(String raw) {
+    final match = _isoDatePattern.firstMatch(raw.trim());
+    if (match == null) return null;
+    final year = int.parse(match.group(1)!);
+    final month = int.parse(match.group(2)!);
+    final day = int.parse(match.group(3)!);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    final date = DateTime(year, month, day);
+    if (date.year != year || date.month != month || date.day != day) {
+      return null;
+    }
+    return date;
+  }
+
+  String _formatDate(DateTime date) {
+    final y = date.year.toString().padLeft(4, '0');
+    final m = date.month.toString().padLeft(2, '0');
+    final d = date.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final existing = _parseBirthDate(birthDateCtrl.text);
+    final initial = existing != null && !existing.isAfter(today)
+        ? existing
+        : DateTime(today.year - 20, today.month, today.day);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(1900, 1, 1),
+      lastDate: today,
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        birthDateCtrl.text = _formatDate(picked);
+        birthDateError = null;
+      });
+    }
+  }
+
+  void _submit() {
+    final name = fullNameCtrl.text.trim();
+    final rawDate = birthDateCtrl.text.trim();
+
+    String? nextNameError;
+    if (name.length < 2) {
+      nextNameError = 'Nhập họ tên hoặc tên bạn hay dùng.';
+    }
+
+    String? nextDateError;
+    if (rawDate.isEmpty) {
+      nextDateError = 'Chọn ngày sinh của bạn.';
+    } else {
+      final parsed = _parseBirthDate(rawDate);
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      if (parsed == null || parsed.isAfter(today)) {
+        nextDateError = 'Ngày sinh chưa hợp lệ.';
+      }
+    }
+
+    if (nextNameError != null || nextDateError != null) {
+      setState(() {
+        fullNameError = nextNameError;
+        birthDateError = nextDateError;
+      });
+      return;
+    }
+
+    setState(() {
+      fullNameError = null;
+      birthDateError = null;
+      result = calculateNumerology(name, rawDate);
+    });
+  }
+
+  void _clear() {
+    setState(() {
+      fullNameCtrl.clear();
+      birthDateCtrl.clear();
+      fullNameError = null;
+      birthDateError = null;
+      result = null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [MoreJobColors.accent, Color(0xFF1A4B84)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: const Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              StatusPill(
+                label: 'GÓC KHÁM PHÁ VUI',
+                background: Color(0x33FFFFFF),
+                foreground: Colors.white,
+                icon: Icons.auto_awesome,
+              ),
+              SizedBox(height: 12),
+              Text(
+                'Một chút con số.\nMột phiên bản bạn thật vui.',
+                style: TextStyle(
+                  fontSize: 21,
+                  fontWeight: FontWeight.w800,
+                  color: Colors.white,
+                  height: 1.25,
+                ),
+              ),
+              SizedBox(height: 8),
+              Text(
+                'Nhập họ tên và ngày sinh để mở “bản đồ con số” mini. Kết quả xử lý ngay trên thiết bị và không được lưu.',
+                style: TextStyle(color: Color(0xFFDCE9FF), fontSize: 13.5),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.fingerprint, color: MoreJobColors.brand),
+                    SizedBox(width: 8),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Thông tin của bạn',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 15,
+                          ),
+                        ),
+                        Text(
+                          'Hai dòng thôi, vui liền.',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: MoreJobColors.muted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  key: const Key('numerology_full_name_field'),
+                  controller: fullNameCtrl,
+                  textInputAction: TextInputAction.next,
+                  decoration: InputDecoration(
+                    labelText: 'Họ và tên',
+                    hintText: 'Ví dụ: Nguyễn Minh Anh',
+                    errorText: fullNameError,
+                  ),
+                  onChanged: (_) {
+                    if (fullNameError != null) {
+                      setState(() => fullNameError = null);
+                    }
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  key: const Key('numerology_birth_date_field'),
+                  controller: birthDateCtrl,
+                  keyboardType: TextInputType.datetime,
+                  decoration: InputDecoration(
+                    labelText: 'Ngày sinh',
+                    hintText: 'YYYY-MM-DD',
+                    errorText: birthDateError,
+                    suffixIcon: IconButton(
+                      tooltip: 'Chọn ngày sinh',
+                      icon: const Icon(Icons.calendar_today_outlined),
+                      onPressed: _pickDate,
+                    ),
+                  ),
+                  onChanged: (_) {
+                    if (birthDateError != null) {
+                      setState(() => birthDateError = null);
+                    }
+                  },
+                ),
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: _submit,
+                    icon: const Icon(Icons.auto_awesome, size: 18),
+                    label: const Text('Xem con số của mình'),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                const Center(
+                  child: Text(
+                    'Không gửi dữ liệu lên máy chủ · Không cần đăng nhập',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: MoreJobColors.muted,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (result != null)
+          _NumerologyResultCard(result: result!, onClear: _clear)
+        else
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                children: [
+                  Container(
+                    width: 56,
+                    height: 56,
+                    decoration: BoxDecoration(
+                      color: MoreJobColors.brandSoft,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: const Icon(
+                      Icons.auto_awesome_outlined,
+                      color: MoreJobColors.brand,
+                      size: 28,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Bản đồ đang chờ bạn',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 16,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Số chủ đạo, năng lượng nổi bật và vài lời nhắc dễ thương sẽ xuất hiện ở đây.',
+                    style: TextStyle(color: MoreJobColors.muted, fontSize: 13),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: MoreJobColors.amberSoft,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: MoreJobColors.brandBorder),
+          ),
+          child: const Text(
+            numerologyDisclaimerText,
+            style: TextStyle(
+              fontSize: 12.5,
+              color: MoreJobColors.ink,
+              height: 1.45,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _NumerologyResultCard extends StatelessWidget {
+  const _NumerologyResultCard({
+    required this.result,
+    required this.onClear,
+  });
+
+  final NumerologyResult result;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final miniItems = <(String, String, int?)>[
+      ('Số ngày sinh', 'Năng lượng tự nhiên', result.birthday),
+      ('Số thái độ', 'Ấn tượng ban đầu', result.attitude),
+      ('Số biểu đạt', 'Cách bạn thể hiện', result.expression),
+      ('Số linh hồn', 'Điều bạn trân trọng', result.soul),
+    ];
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: MoreJobColors.brandSoft,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: MoreJobColors.brandBorder),
+              ),
+              child: Column(
+                children: [
+                  const Text(
+                    'SỐ CHỦ ĐẠO',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1,
+                      color: MoreJobColors.brandStrong,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${result.lifePath}',
+                    style: const TextStyle(
+                      fontSize: 44,
+                      fontWeight: FontWeight.w900,
+                      color: MoreJobColors.brandStrong,
+                      height: 1.1,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            const Text(
+              'CHÂN DUNG VUI CỦA BẠN',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.6,
+                color: MoreJobColors.muted,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              result.profile.title,
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              result.profile.tagline,
+              style: const TextStyle(color: MoreJobColors.muted),
+            ),
+            const SizedBox(height: 16),
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: miniItems.length,
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                crossAxisSpacing: 10,
+                mainAxisSpacing: 10,
+                childAspectRatio: 1.45,
+              ),
+              itemBuilder: (context, index) {
+                final item = miniItems[index];
+                final displayValue = item.$3?.toString() ?? '—';
+                return Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: MoreJobColors.panel,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: MoreJobColors.border),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        displayValue,
+                        style: const TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w900,
+                          color: MoreJobColors.accent,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        item.$1,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        item.$2,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: MoreJobColors.muted,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Điểm sáng',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: result.profile.strengths
+                  .map((item) => StatusPill(label: '✦ $item'))
+                  .toList(),
+            ),
+            const SizedBox(height: 14),
+            const Text(
+              'Nhắc nhẹ',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: result.profile.reminders
+                  .map(
+                    (item) => StatusPill(
+                      label: '→ $item',
+                      background: MoreJobColors.blueSoft,
+                      foreground: MoreJobColors.bluePrimary,
+                    ),
+                  )
+                  .toList(),
+            ),
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: onClear,
+                icon: const Icon(Icons.refresh, size: 18),
+                label: const Text('Xem lại từ đầu'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
