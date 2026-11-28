@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'numerology.dart';
+import 'report_export.dart';
 import 'theme.dart';
 
 // ============================================================================
@@ -1366,43 +1367,54 @@ class UtilitiesHubPage extends StatelessWidget {
 }
 
 class UtilityDetailPage extends StatelessWidget {
-  const UtilityDetailPage({super.key, required this.tool});
+  const UtilityDetailPage({
+    super.key,
+    required this.tool,
+    this.exporter = ReportExporter.defaultInstance,
+  });
   final UtilityMeta tool;
+  final ReportExporter exporter;
 
   @override
   Widget build(BuildContext context) {
     Widget content;
     switch (tool.id) {
       case 'mbti':
-        content = const MbtiToolView();
+        content = MbtiToolView(exporter: exporter);
         break;
       case 'disc':
-        content = const PersonalityQuizView(type: 'disc');
+        content = PersonalityQuizView(type: 'disc', exporter: exporter);
         break;
       case 'mi':
-        content = const PersonalityQuizView(type: 'mi');
+        content = PersonalityQuizView(type: 'mi', exporter: exporter);
         break;
       case 'numerology':
-        content = const NumerologyView();
+        content = NumerologyView(exporter: exporter);
         break;
       case 'gross-net':
-        content = const SalaryCalculatorView(taxOnly: false);
+        content = SalaryCalculatorView(taxOnly: false, exporter: exporter);
         break;
       case 'income-tax':
-        content = const SalaryCalculatorView(taxOnly: true);
+        content = SalaryCalculatorView(taxOnly: true, exporter: exporter);
         break;
       case 'social-insurance':
-        content = const InsuranceCalculatorView(unemployment: false);
+        content = InsuranceCalculatorView(
+          unemployment: false,
+          exporter: exporter,
+        );
         break;
       case 'unemployment':
-        content = const InsuranceCalculatorView(unemployment: true);
+        content = InsuranceCalculatorView(
+          unemployment: true,
+          exporter: exporter,
+        );
         break;
       case 'scam-check':
-        content = const ScamCheckToolView();
+        content = ScamCheckToolView(exporter: exporter);
         break;
       case 'bank-cv':
       default:
-        content = const BankCvToolView();
+        content = BankCvToolView(exporter: exporter);
         break;
     }
 
@@ -1413,12 +1425,33 @@ class UtilityDetailPage extends StatelessWidget {
   }
 }
 
+Future<void> _runExportAction(
+  BuildContext context,
+  Future<void> Function() action,
+) async {
+  try {
+    await action();
+  } catch (e) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Không thể xuất/chia sẻ lúc này: $e'),
+      ),
+    );
+  }
+}
+
 // ============================================================================
 // 1. MBTI TOOL VIEW
 // ============================================================================
 
 class MbtiToolView extends StatefulWidget {
-  const MbtiToolView({super.key});
+  const MbtiToolView({
+    super.key,
+    this.exporter = ReportExporter.defaultInstance,
+  });
+  final ReportExporter exporter;
+
   @override
   State<MbtiToolView> createState() => _MbtiToolViewState();
 }
@@ -1559,6 +1592,22 @@ class _MbtiToolViewState extends State<MbtiToolView> {
             ),
           ),
           const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: () => _runExportAction(
+                context,
+                () => widget.exporter.shareText(
+                  filename: 'morejob-mbti-${scored.code}.txt',
+                  content: buildMbtiReport(scored),
+                  subject: 'MBTI by MoreJob · ${scored.code}',
+                ),
+              ),
+              icon: const Icon(Icons.share_outlined, size: 18),
+              label: const Text('Tải / Chia sẻ'),
+            ),
+          ),
+          const SizedBox(height: 10),
           Row(
             children: [
               Expanded(
@@ -1569,7 +1618,7 @@ class _MbtiToolViewState extends State<MbtiToolView> {
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: FilledButton(
+                child: OutlinedButton(
                   onPressed: () => setState(() {
                     for (final q in mbtiQuestions) {
                       answers[q.id] = 3;
@@ -1711,8 +1760,13 @@ class _MbtiToolViewState extends State<MbtiToolView> {
 // ============================================================================
 
 class PersonalityQuizView extends StatefulWidget {
-  const PersonalityQuizView({super.key, required this.type});
+  const PersonalityQuizView({
+    super.key,
+    required this.type,
+    this.exporter = ReportExporter.defaultInstance,
+  });
   final String type;
+  final ReportExporter exporter;
 
   @override
   State<PersonalityQuizView> createState() => _PersonalityQuizViewState();
@@ -1726,7 +1780,8 @@ class _PersonalityQuizViewState extends State<PersonalityQuizView> {
   @override
   Widget build(BuildContext context) {
     if (showResult) {
-      final scores = scoreQuiz(quiz, answers)
+      final rawScores = scoreQuiz(quiz, answers);
+      final scores = [...rawScores]
         ..sort((a, b) => b.percent.compareTo(a.percent));
       final top = scores.first;
       return ListView(
@@ -1797,9 +1852,34 @@ class _PersonalityQuizViewState extends State<PersonalityQuizView> {
               ),
             ),
           const SizedBox(height: 16),
-          FilledButton(
-            onPressed: () => setState(() => showResult = false),
-            child: const Text('Quay lại bảng câu hỏi'),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => setState(() => showResult = false),
+                  child: const Text('Quay lại bảng câu hỏi'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: () => _runExportAction(
+                    context,
+                    () => widget.exporter.shareText(
+                      filename: 'morejob-${widget.type.toLowerCase()}-ket-qua.txt',
+                      content: buildAssessmentReport(
+                        type: widget.type,
+                        scores: rawScores,
+                      ),
+                      subject:
+                          'MOREJOB · ${widget.type.toUpperCase()} · KẾT QUẢ TỰ ĐÁNH GIÁ',
+                    ),
+                  ),
+                  icon: const Icon(Icons.share_outlined, size: 18),
+                  label: const Text('Tải / Chia sẻ'),
+                ),
+              ),
+            ],
           ),
         ],
       );
@@ -1866,8 +1946,13 @@ class _PersonalityQuizViewState extends State<PersonalityQuizView> {
 // ============================================================================
 
 class SalaryCalculatorView extends StatefulWidget {
-  const SalaryCalculatorView({super.key, required this.taxOnly});
+  const SalaryCalculatorView({
+    super.key,
+    required this.taxOnly,
+    this.exporter = ReportExporter.defaultInstance,
+  });
   final bool taxOnly;
+  final ReportExporter exporter;
 
   @override
   State<SalaryCalculatorView> createState() => _SalaryCalculatorViewState();
@@ -2024,6 +2109,43 @@ class _SalaryCalculatorViewState extends State<SalaryCalculatorView> {
               _row('Giảm trừ gia cảnh', breakdown.deduction),
               _row('Thu nhập tính thuế', breakdown.taxable),
               _row('Thuế TNCN phải nộp', -breakdown.tax, bold: true),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    final reportTitle = widget.taxOnly
+                        ? 'Thuế TNCN dự kiến: ${formatVnd(breakdown.tax)}'
+                        : isNetToGross
+                        ? 'Lương Gross ước tính: ${formatVnd(breakdown.gross)}'
+                        : 'Lương Net ước tính: ${formatVnd(breakdown.net)}';
+                    final reportRows = <(String, String)>[
+                      ('Lương Gross', formatVnd(breakdown.gross)),
+                      ('Lương Net thực nhận', formatVnd(breakdown.net)),
+                      ('BHXH (8%)', formatVnd(-breakdown.social)),
+                      ('BHYT (1.5%)', formatVnd(-breakdown.health)),
+                      ('BHTN (1%)', formatVnd(-breakdown.unemployment)),
+                      ('Tổng bảo hiểm bắt buộc', formatVnd(-breakdown.insurance)),
+                      ('Giảm trừ gia cảnh', formatVnd(breakdown.deduction)),
+                      ('Thu nhập tính thuế', formatVnd(breakdown.taxable)),
+                      ('Thuế TNCN phải nộp', formatVnd(-breakdown.tax)),
+                    ];
+                    _runExportAction(
+                      context,
+                      () => widget.exporter.shareText(
+                        filename: 'morejob-ket-qua-tinh-toan.txt',
+                        content: buildFinanceReport(
+                          title: reportTitle,
+                          rows: reportRows,
+                        ),
+                        subject: 'MOREJOB · KẾT QUẢ ƯỚC TÍNH',
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.share_outlined, size: 18),
+                  label: const Text('Tải / Chia sẻ'),
+                ),
+              ),
             ],
           ),
         ),
@@ -2092,8 +2214,13 @@ class _SalaryCalculatorViewState extends State<SalaryCalculatorView> {
 // ============================================================================
 
 class InsuranceCalculatorView extends StatefulWidget {
-  const InsuranceCalculatorView({super.key, required this.unemployment});
+  const InsuranceCalculatorView({
+    super.key,
+    required this.unemployment,
+    this.exporter = ReportExporter.defaultInstance,
+  });
   final bool unemployment;
+  final ReportExporter exporter;
 
   @override
   State<InsuranceCalculatorView> createState() =>
@@ -2215,6 +2342,29 @@ class _InsuranceCalculatorViewState extends State<InsuranceCalculatorView> {
                         color: MoreJobColors.brandStrong,
                       ),
                     ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () => _runExportAction(
+                          context,
+                          () => widget.exporter.shareText(
+                            filename: 'morejob-ket-qua-tinh-toan.txt',
+                            content: buildFinanceReport(
+                              title: 'Kết quả ước tính trợ cấp thất nghiệp',
+                              rows: [
+                                ('Mức hưởng mỗi tháng', formatVnd(res.monthly)),
+                                ('Số tháng được hưởng', '${res.duration} tháng'),
+                                ('Tổng trợ cấp dự kiến', formatVnd(res.total)),
+                              ],
+                            ),
+                            subject: 'MOREJOB · KẾT QUẢ ƯỚC TÍNH',
+                          ),
+                        ),
+                        icon: const Icon(Icons.share_outlined, size: 18),
+                        label: const Text('Tải / Chia sẻ'),
+                      ),
+                    ),
                   ],
                 ),
               );
@@ -2245,6 +2395,36 @@ class _InsuranceCalculatorViewState extends State<InsuranceCalculatorView> {
                         fontSize: 22,
                         fontWeight: FontWeight.w900,
                         color: MoreJobColors.brandStrong,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () => _runExportAction(
+                          context,
+                          () => widget.exporter.shareText(
+                            filename: 'morejob-ket-qua-tinh-toan.txt',
+                            content: buildFinanceReport(
+                              title: 'Ước tính BHXH một lần',
+                              rows: [
+                                ('Lương bình quân đóng BH', formatVnd(avg)),
+                                (
+                                  'Số tháng đóng trước năm 2014',
+                                  '$beforeM tháng',
+                                ),
+                                (
+                                  'Số tháng đóng từ năm 2014 trở đi',
+                                  '$afterM tháng',
+                                ),
+                                ('Khoản hưởng dự kiến', formatVnd(total)),
+                              ],
+                            ),
+                            subject: 'MOREJOB · KẾT QUẢ ƯỚC TÍNH',
+                          ),
+                        ),
+                        icon: const Icon(Icons.share_outlined, size: 18),
+                        label: const Text('Tải / Chia sẻ'),
                       ),
                     ),
                   ],
@@ -2307,7 +2487,12 @@ class FinanceReferenceCard extends StatelessWidget {
 // ============================================================================
 
 class ScamCheckToolView extends StatefulWidget {
-  const ScamCheckToolView({super.key});
+  const ScamCheckToolView({
+    super.key,
+    this.exporter = ReportExporter.defaultInstance,
+  });
+  final ReportExporter exporter;
+
   @override
   State<ScamCheckToolView> createState() => _ScamCheckToolViewState();
 }
@@ -2442,6 +2627,29 @@ class _ScamCheckToolViewState extends State<ScamCheckToolView> {
                     ),
                   ),
               ],
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    final sortedChecked = checkedItems.toList()..sort();
+                    final allFindings = <ScamFinding>[
+                      ...findings,
+                      for (final idx in sortedChecked) scamChecklist[idx],
+                    ];
+                    _runExportAction(
+                      context,
+                      () => widget.exporter.shareText(
+                        filename: 'morejob-ra-soat-tuyen-dung.txt',
+                        content: buildScamCheckReport(allFindings),
+                        subject: 'MOREJOB · RÀ SOÁT TUYỂN DỤNG',
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.share_outlined, size: 18),
+                  label: const Text('Tải / Chia sẻ'),
+                ),
+              ),
             ],
           ),
         ),
@@ -2455,7 +2663,12 @@ class _ScamCheckToolViewState extends State<ScamCheckToolView> {
 // ============================================================================
 
 class BankCvToolView extends StatefulWidget {
-  const BankCvToolView({super.key});
+  const BankCvToolView({
+    super.key,
+    this.exporter = ReportExporter.defaultInstance,
+  });
+  final ReportExporter exporter;
+
   @override
   State<BankCvToolView> createState() => _BankCvToolViewState();
 }
@@ -2471,6 +2684,74 @@ class _BankCvToolViewState extends State<BankCvToolView> {
   final experienceCtrl = TextEditingController();
   final skillsCtrl = TextEditingController();
   final certificatesCtrl = TextEditingController();
+  String selectedTemplateId = bankCvTemplates.first.id;
+  bool exportingPdf = false;
+
+  BankCvData _currentCvData() => BankCvData(
+    name: nameCtrl.text,
+    contact: contactCtrl.text,
+    bank: bankCtrl.text,
+    position: positionCtrl.text,
+    objective: objectiveCtrl.text,
+    education: educationCtrl.text,
+    experience: experienceCtrl.text,
+    skills: skillsCtrl.text,
+    certificates: certificatesCtrl.text,
+  );
+
+  Future<void> _shareBankCvPdf({required String subjectPrefix}) async {
+    if (exportingPdf) return;
+    setState(() => exportingPdf = true);
+    try {
+      final cv = _currentCvData();
+      final bytes = await widget.exporter.generateBankCvPdf(
+        cv,
+        templateId: selectedTemplateId,
+      );
+      final nameSuffix = cv.name.trim().isEmpty ? '' : ' · ${cv.name.trim()}';
+      await widget.exporter.sharePdf(
+        filename: 'morejob-cv-ngan-hang.pdf',
+        bytes: bytes,
+        subject: '$subjectPrefix$nameSuffix',
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Không thể xuất PDF lúc này: $e')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => exportingPdf = false);
+      }
+    }
+  }
+
+  Future<void> _printBankCvPdf() async {
+    if (exportingPdf) return;
+    setState(() => exportingPdf = true);
+    try {
+      final cv = _currentCvData();
+      await widget.exporter.printPdf(
+        filename: 'morejob-cv-ngan-hang.pdf',
+        onLayout: (format) => widget.exporter.generateBankCvPdf(
+          cv,
+          templateId: selectedTemplateId,
+          pageFormat: format,
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Không thể in PDF lúc này: $e')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => exportingPdf = false);
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -2562,66 +2843,162 @@ class _BankCvToolViewState extends State<BankCvToolView> {
           ),
         ),
         const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(16),
-            border: const Border(
-              top: BorderSide(color: Color(0xFF1858A5), width: 6),
-              left: BorderSide(color: MoreJobColors.border),
-              right: BorderSide(color: MoreJobColors.border),
-              bottom: BorderSide(color: MoreJobColors.border),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Mẫu màu CV ngân hàng',
+                  style: TextStyle(fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final tpl in bankCvTemplates)
+                      ChoiceChip(
+                        avatar: CircleAvatar(
+                          radius: 6,
+                          backgroundColor: tpl.color,
+                        ),
+                        label: Text(tpl.label),
+                        selected: selectedTemplateId == tpl.id,
+                        onSelected: (_) =>
+                            setState(() => selectedTemplateId = tpl.id),
+                      ),
+                  ],
+                ),
+              ],
             ),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                nameCtrl.text.isEmpty ? 'HỌ VÀ TÊN ỨNG VIÊN' : nameCtrl.text,
-                style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w900,
-                  color: Color(0xFF1858A5),
-                ),
+        ),
+        const SizedBox(height: 12),
+        Builder(
+          builder: (context) {
+            final selectedTemplate = bankCvTemplateById(selectedTemplateId);
+            final accentColor = selectedTemplate.color;
+            return Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: MoreJobColors.border),
               ),
-              const SizedBox(height: 4),
-              Text(
-                '${positionCtrl.text} · ${bankCtrl.text}',
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-              if (contactCtrl.text.isNotEmpty) Text(contactCtrl.text),
-              const Divider(height: 24),
-              if (objectiveCtrl.text.isNotEmpty)
-                _previewSection('Mục tiêu nghề nghiệp', objectiveCtrl.text),
-              if (educationCtrl.text.isNotEmpty)
-                _previewSection('Học vấn', educationCtrl.text),
-              if (experienceCtrl.text.isNotEmpty)
-                _previewSection('Kinh nghiệm / Dự án', experienceCtrl.text),
-              if (skillsCtrl.text.isNotEmpty)
-                _previewSection('Kỹ năng', skillsCtrl.text),
-              if (certificatesCtrl.text.isNotEmpty)
-                _previewSection('Chứng chỉ', certificatesCtrl.text),
-              const SizedBox(height: 12),
-              FilledButton.icon(
-                onPressed: () {
-                  final summary =
-                      '${nameCtrl.text}\n${positionCtrl.text} - ${bankCtrl.text}\n${contactCtrl.text}\n\n'
-                      'MỤC TIÊU:\n${objectiveCtrl.text}\n\nHỌC VẤN:\n${educationCtrl.text}\n\n'
-                      'KINH NGHIỆM:\n${experienceCtrl.text}\n\nKỸ NĂNG:\n${skillsCtrl.text}\n\n'
-                      'CHỨNG CHỈ:\n${certificatesCtrl.text}';
-                  Clipboard.setData(ClipboardData(text: summary));
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Đã sao chép nội dung CV ngân hàng.'),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: double.infinity,
+                    height: 6,
+                    color: accentColor,
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                  Text(
+                    nameCtrl.text.isEmpty
+                        ? 'HỌ VÀ TÊN ỨNG VIÊN'
+                        : nameCtrl.text,
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w900,
+                      color: accentColor,
                     ),
-                  );
-                },
-                icon: const Icon(Icons.copy),
-                label: const Text('Sao chép nội dung chuẩn hóa'),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${positionCtrl.text} · ${bankCtrl.text}',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  if (contactCtrl.text.isNotEmpty) Text(contactCtrl.text),
+                  const Divider(height: 24),
+                  if (objectiveCtrl.text.isNotEmpty)
+                    _previewSection(
+                      'Mục tiêu nghề nghiệp',
+                      objectiveCtrl.text,
+                      accentColor,
+                    ),
+                  if (educationCtrl.text.isNotEmpty)
+                    _previewSection(
+                      'Học vấn',
+                      educationCtrl.text,
+                      accentColor,
+                    ),
+                  if (experienceCtrl.text.isNotEmpty)
+                    _previewSection(
+                      'Kinh nghiệm / Dự án',
+                      experienceCtrl.text,
+                      accentColor,
+                    ),
+                  if (skillsCtrl.text.isNotEmpty)
+                    _previewSection('Kỹ năng', skillsCtrl.text, accentColor),
+                  if (certificatesCtrl.text.isNotEmpty)
+                    _previewSection(
+                      'Chứng chỉ',
+                      certificatesCtrl.text,
+                      accentColor,
+                    ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: exportingPdf
+                            ? null
+                            : () => _shareBankCvPdf(
+                                subjectPrefix: 'CV ngân hàng MoreJob',
+                              ),
+                        icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                        label: const Text('Xuất PDF'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: exportingPdf ? null : _printBankCvPdf,
+                        icon: const Icon(Icons.print_outlined, size: 18),
+                        label: const Text('In'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: exportingPdf
+                            ? null
+                            : () => _shareBankCvPdf(
+                                subjectPrefix: 'Chia sẻ CV ngân hàng',
+                              ),
+                        icon: const Icon(Icons.share_outlined, size: 18),
+                        label: const Text('Chia sẻ'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          final summary =
+                              '${nameCtrl.text}\n${positionCtrl.text} - ${bankCtrl.text}\n${contactCtrl.text}\n\n'
+                              'MỤC TIÊU:\n${objectiveCtrl.text}\n\nHỌC VẤN:\n${educationCtrl.text}\n\n'
+                              'KINH NGHIỆM:\n${experienceCtrl.text}\n\nKỸ NĂNG:\n${skillsCtrl.text}\n\n'
+                              'CHỨNG CHỈ:\n${certificatesCtrl.text}';
+                          Clipboard.setData(ClipboardData(text: summary));
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Đã sao chép nội dung CV ngân hàng.',
+                              ),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.copy, size: 18),
+                        label: const Text('Sao chép nội dung chuẩn hóa'),
+                      ),
+                    ],
+                  ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
+            );
+          },
         ),
       ],
     );
@@ -2641,24 +3018,25 @@ class _BankCvToolViewState extends State<BankCvToolView> {
     ),
   );
 
-  Widget _previewSection(String title, String body) => Padding(
-    padding: const EdgeInsets.only(bottom: 12),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          title.toUpperCase(),
-          style: const TextStyle(
-            fontWeight: FontWeight.w800,
-            fontSize: 13,
-            color: Color(0xFF1858A5),
-          ),
+  Widget _previewSection(String title, String body, Color accentColor) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title.toUpperCase(),
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 13,
+                color: accentColor,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(body),
+          ],
         ),
-        const SizedBox(height: 4),
-        Text(body),
-      ],
-    ),
-  );
+      );
 }
 
 // ============================================================================
@@ -2675,10 +3053,12 @@ class NumerologyView extends StatefulWidget {
     super.key,
     this.initialFullName,
     this.initialBirthDate,
+    this.exporter = ReportExporter.defaultInstance,
   });
 
   final String? initialFullName;
   final String? initialBirthDate;
+  final ReportExporter exporter;
 
   @override
   State<NumerologyView> createState() => _NumerologyViewState();
@@ -2930,7 +3310,22 @@ class _NumerologyViewState extends State<NumerologyView> {
         ),
         const SizedBox(height: 12),
         if (result != null)
-          _NumerologyResultCard(result: result!, onClear: _clear)
+          _NumerologyResultCard(
+            result: result!,
+            onClear: _clear,
+            onShare: () => _runExportAction(
+              context,
+              () => widget.exporter.shareText(
+                filename: 'morejob-than-so-hoc.txt',
+                content: buildNumerologyReport(
+                  result!,
+                  fullName: fullNameCtrl.text.trim(),
+                  birthDate: birthDateCtrl.text.trim(),
+                ),
+                subject: 'MOREJOB · THẦN SỐ HỌC VUI',
+              ),
+            ),
+          )
         else
           Card(
             child: Padding(
@@ -2994,10 +3389,12 @@ class _NumerologyResultCard extends StatelessWidget {
   const _NumerologyResultCard({
     required this.result,
     required this.onClear,
+    required this.onShare,
   });
 
   final NumerologyResult result;
   final VoidCallback onClear;
+  final VoidCallback onShare;
 
   @override
   Widget build(BuildContext context) {
@@ -3157,13 +3554,24 @@ class _NumerologyResultCard extends StatelessWidget {
                   .toList(),
             ),
             const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: onClear,
-                icon: const Icon(Icons.refresh, size: 18),
-                label: const Text('Xem lại từ đầu'),
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: onClear,
+                    icon: const Icon(Icons.refresh, size: 18),
+                    label: const Text('Xem lại từ đầu'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: onShare,
+                    icon: const Icon(Icons.share_outlined, size: 18),
+                    label: const Text('Tải / Chia sẻ'),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
