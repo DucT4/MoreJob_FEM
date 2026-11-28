@@ -272,6 +272,8 @@ class MoreJobApi implements WebSessionSource {
     return _decode(response);
   }
 
+  Future<bool> refreshSession() => _refresh();
+
   Future<bool>? _refreshInFlight;
   Future<bool> _refresh() async {
     final running = _refreshInFlight;
