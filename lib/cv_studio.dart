@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
 import 'api.dart';
 import 'theme.dart';
@@ -27,6 +28,7 @@ class _CvStudioPageState extends State<CvStudioPage>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
   bool _loading = true;
+  String? _loadError;
   bool _busy = false;
   List<dynamic> _cvs = [];
   List<dynamic> _templates = [];
@@ -86,18 +88,18 @@ class _CvStudioPageState extends State<CvStudioPage>
   }
 
   Future<void> _loadAll() async {
-    setState(() => _loading = true);
+    setState(() { _loading = true; _loadError=null; });
     try {
       final results = await Future.wait([
-        widget.api.get('/students/me/cvs').catchError((_) => []),
-        widget.api.get('/cv-templates').catchError((_) => []),
+        widget.api.getAllPages('/students/me/cvs'),
+        widget.api.get('/cv-templates'),
         if (_profile == null)
-          widget.api.get('/students/me').catchError((_) => null)
+          widget.api.get('/student-profiles/me')
         else
           Future.value(_profile),
       ]);
       _cvs = MoreJobApi.pageItems(results[0]);
-      _templates = MoreJobApi.pageItems(results[1]);
+      _templates = MoreJobApi.pageItems(results[1]).map((t)=><String,dynamic>{...t,'name':t['displayName']??t['name'],'code':t['templateKey']??t['code']}).toList();
       if (results[2] is Map<String, dynamic>) {
         _profile = results[2] as Map<String, dynamic>;
       }
@@ -115,6 +117,7 @@ class _CvStudioPageState extends State<CvStudioPage>
         await _selectCv(_cvs.first as Map<String, dynamic>, switchTab: false);
       }
       await _checkTemplateAccess();
+    } catch(e) { if(mounted) setState(()=>_loadError='$e');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -184,13 +187,18 @@ class _CvStudioPageState extends State<CvStudioPage>
 
   Future<void> _selectCv(Map<String, dynamic> cv, {bool switchTab = true}) async {
     setState(() {
+      for(final c in [_fullNameCtrl,_emailCtrl,_phoneCtrl,_locationCtrl,_targetRoleCtrl,_summaryCtrl,_linkedinCtrl,_portfolioCtrl]) { c.clear(); }
+      _skills=[]; _experiences=[]; _educations=[]; _projects=[]; _certifications=[]; _languages=[];
       _activeCv = cv;
+      _latestRevision = null;
+      _previewHtml = null;
       _cvTitleCtrl.text =
           (cv['title'] ?? cv['name'] ?? cv['fileName'] ?? 'CV').toString();
       _previewUrl = (cv['fileUrl'] ?? cv['previewUrl'])?.toString();
       _artifactDownloadUrl = (cv['downloadUrl'] ?? cv['fileUrl'])?.toString();
     });
 
+    if(cv['latestArtifactId']!=null) await _fetchArtifactDownloadUrl(cv['latestArtifactId']);
     final cvId = cv['id'];
     if (cvId != null) {
       try {
@@ -232,7 +240,7 @@ class _CvStudioPageState extends State<CvStudioPage>
   }
 
   void _hydrateEditorFromRevision(Map<String, dynamic> rev) {
-    final data = rev['data'] ??
+    final data = rev['contentJson'] ?? rev['data'] ??
         rev['structuredData'] ??
         rev['content'] ??
         rev['payload'];
@@ -246,6 +254,7 @@ class _CvStudioPageState extends State<CvStudioPage>
         }
       } catch (_) {}
     }
+    if(rev['templateKey']!=null) _selectedTemplateKey=rev['templateKey'].toString();
     if (rev['previewHtml'] != null) {
       _previewHtml = rev['previewHtml'].toString();
     }
@@ -272,9 +281,9 @@ class _CvStudioPageState extends State<CvStudioPage>
             _targetRoleCtrl.text)
         .toString();
     _summaryCtrl.text =
-        (map['summary'] ?? personal['summary'] ?? _summaryCtrl.text).toString();
+        (map['professionalSummary'] ?? map['summary'] ?? personal['summary'] ?? _summaryCtrl.text).toString();
     _linkedinCtrl.text =
-        (personal['linkedin'] ?? _linkedinCtrl.text).toString();
+        (personal['linkedin'] ?? ((map['links'] is List && (map['links'] as List).isNotEmpty) ? map['links'][0] : '') ?? _linkedinCtrl.text).toString();
     _portfolioCtrl.text =
         (personal['portfolio'] ?? personal['website'] ?? _portfolioCtrl.text)
             .toString();
@@ -301,7 +310,7 @@ class _CvStudioPageState extends State<CvStudioPage>
                 .toString(),
             'period': (item['period'] ?? item['duration'] ?? '').toString(),
             'description':
-                (item['description'] ?? item['highlights'] ?? '').toString(),
+                (item['description'] ?? (item['highlights'] is List ? (item['highlights'] as List).join('\n') : item['highlights']) ?? '').toString(),
           };
         }
         return {
@@ -380,32 +389,18 @@ class _CvStudioPageState extends State<CvStudioPage>
     }
   }
 
-  Map<String, dynamic> _buildStructuredPayload() {
-    return {
-      'title': _cvTitleCtrl.text.trim().isEmpty
-          ? 'CV Chuyên nghiệp'
-          : _cvTitleCtrl.text.trim(),
-      'templateId': _selectedTemplateId,
-      'templateKey': _selectedTemplateKey,
-      'personalInfo': {
-        'fullName': _fullNameCtrl.text.trim(),
-        'targetRole': _targetRoleCtrl.text.trim(),
-        'email': _emailCtrl.text.trim(),
-        'phone': _phoneCtrl.text.trim(),
-        'location': _locationCtrl.text.trim(),
-        'linkedin': _linkedinCtrl.text.trim(),
-        'portfolio': _portfolioCtrl.text.trim(),
-        'summary': _summaryCtrl.text.trim(),
-      },
-      'summary': _summaryCtrl.text.trim(),
-      'skills': _skills,
-      'experiences': _experiences,
-      'educations': _educations,
-      'projects': _projects,
-      'certifications': _certifications,
-      'languages': _languages,
-    };
-  }
+  Map<String, dynamic> _buildStructuredPayload() => {
+    'version':1,'fullName':_fullNameCtrl.text.trim(),'headline':_targetRoleCtrl.text.trim(),
+    'email':_emailCtrl.text.trim(),'phone':_phoneCtrl.text.trim(),'location':_locationCtrl.text.trim(),
+    'links':[_linkedinCtrl.text.trim(),_portfolioCtrl.text.trim()].where((s)=>s.isNotEmpty).toList(),
+    'professionalSummary':_summaryCtrl.text.trim(),
+    'skills':_skills.map((s)=>s['name']??'').where((s)=>s.isNotEmpty).toList(),
+    'experiences':_experiences.map((e)=>{'role':e['role'],'organization':e['company'],'period':e['period'],'highlights':(e['description']??'').split('\n').where((s)=>s.isNotEmpty).toList()}).toList(),
+    'education':_educations.map((e)=>{'school':e['school'],'degree':e['degree'],'period':e['period'],'gpa':e['gpa'],'highlights':[if((e['major']??'').isNotEmpty)e['major']]}).toList(),
+    'projects':_projects.map((p)=>{'name':p['name'],'role':p['role'],'description':p['description'],'technologies':(p['tech']??'').split(',').map((s)=>s.trim()).where((s)=>s.isNotEmpty).toList()}).toList(),
+    'certifications':_certifications.map((c)=>[c['name'],c['issuer'],c['year']].where((s)=>s!=null && s.isNotEmpty).join(' · ')).toList(),
+    'languages':_languages.map((l)=>[l['name'],l['level']].where((s)=>s!=null && s.isNotEmpty).join(' · ')).toList(),
+  };
 
   void _showMsg(String msg, {bool error = false}) {
     if (!mounted) return;
@@ -431,14 +426,7 @@ class _CvStudioPageState extends State<CvStudioPage>
       );
       _showMsg('Đã tải CV lên thành công!');
       await _loadAll();
-    } catch (e) {
-      try {
-        await widget.api.uploadCv(file, file.name);
-        _showMsg('Đã tải CV lên thành công!');
-        await _loadAll();
-      } catch (err) {
-        _showMsg(err.toString(), error: true);
-      }
+    } catch(e) { _showMsg('Chưa tải được CV: $e',error:true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -474,22 +462,19 @@ class _CvStudioPageState extends State<CvStudioPage>
           'templateKey': key,
           'title':
               '${template['name'] ?? 'CV'} - ${_fullNameCtrl.text.isEmpty ? 'Ứng viên' : _fullNameCtrl.text}',
-          'data': _buildStructuredPayload(),
+          'document': _buildStructuredPayload(),
         },
       );
       _showMsg('Đã khởi tạo CV từ mẫu ${template['name'] ?? key}!');
       await _loadAll();
       if (res is Map<String, dynamic>) {
-        await _selectCv(res, switchTab: true);
+        await _selectCv(Map<String,dynamic>.from(res['cv'] as Map), switchTab: true);
+        _latestRevision=Map<String,dynamic>.from(res['revision'] as Map);
+        if(res['document'] is Map) _hydrateStructuredMap(Map<String,dynamic>.from(res['document'] as Map));
       } else {
         _tabController.animateTo(2);
       }
-    } catch (e) {
-      // Fallback: open editor directly with selected template
-      _showMsg(
-        'Đã chọn mẫu ${template['name'] ?? key}. Bạn có thể chỉnh sửa và lưu ngay!',
-      );
-      _tabController.animateTo(2);
+    } catch(e) { _showMsg('Không tạo được CV từ mẫu: $e',error:true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -510,7 +495,7 @@ class _CvStudioPageState extends State<CvStudioPage>
           ],
         ),
         content: Text(
-          'Mẫu "${template['name'] ?? key}" thuộc bộ sưu tập Special Pro. Bạn có muốn mở khóa qua PayOS hoặc gói Student AI Pro không?',
+          'Mẫu "${template['name'] ?? key}" thuộc bộ sưu tập Special Pro. Bạn có muốn mở khóa mẫu này qua PayOS không?',
         ),
         actions: [
           TextButton(
@@ -540,9 +525,7 @@ class _CvStudioPageState extends State<CvStudioPage>
         '/billing/checkout-sessions',
         body: {
           'planCode': 'CV_TEMPLATE_UNLOCK',
-          'templateKey': key,
-          'returnUrl': 'https://morejob.vn/payment/result',
-          'cancelUrl': 'https://morejob.vn/payment/result?cancelled=true',
+          'cvTemplateKey': key,
         },
       );
       if (session is Map && session['checkoutUrl'] != null) {
@@ -569,15 +552,20 @@ class _CvStudioPageState extends State<CvStudioPage>
           'title': _cvTitleCtrl.text.trim().isEmpty
               ? 'AI CV - ${_targetRoleCtrl.text.trim()}'
               : _cvTitleCtrl.text.trim(),
-          'targetRole': _targetRoleCtrl.text.trim(),
-          'templateId': _selectedTemplateId,
+          'targetPosition': _targetRoleCtrl.text.trim(),
+          'templateKey': _selectedTemplateKey,
           'prompt': _aiPromptCtrl.text.trim(),
-          'personalInfo': _buildStructuredPayload()['personalInfo'],
+          'overrideFullName':_fullNameCtrl.text.trim(),
+          'overrideEmail':_emailCtrl.text.trim(),
+          'overridePhone':_phoneCtrl.text.trim(),
+          'overrideSkills':_skills.map((s)=>s['name']).join(', '),
         },
       );
       _showMsg('AI đã tạo nội dung CV thành công!');
       if (res is Map<String, dynamic>) {
-        _hydrateEditorFromCv(res);
+        _activeCv=Map<String,dynamic>.from(res['cv'] as Map);
+        _latestRevision=Map<String,dynamic>.from(res['revision'] as Map);
+        _hydrateStructuredMap(Map<String,dynamic>.from(res['document'] as Map));
       }
       await _loadAll();
       _tabController.animateTo(2);
@@ -588,7 +576,7 @@ class _CvStudioPageState extends State<CvStudioPage>
     }
   }
 
-  Future<void> _saveRevisionAndPreview() async {
+  Future<bool> _saveRevisionAndPreview() async {
     setState(() => _busy = true);
     try {
       final payload = _buildStructuredPayload();
@@ -598,7 +586,7 @@ class _CvStudioPageState extends State<CvStudioPage>
       if (cvId != null && revId != null) {
         final updated = await widget.api.put(
           '/students/me/cvs/$cvId/revisions/$revId',
-          body: {'data': payload, 'title': _cvTitleCtrl.text.trim()},
+          body: {'contentJson':jsonEncode(payload), 'title': _cvTitleCtrl.text.trim(), 'templateKey':_selectedTemplateKey},
         );
         if (updated is Map<String, dynamic>) {
           _latestRevision = updated;
@@ -629,36 +617,29 @@ class _CvStudioPageState extends State<CvStudioPage>
         } catch (_) {}
         _showMsg('Đã cập nhật CV thành công!');
       } else {
-        final created = await widget.api.post(
-          '/students/me/cvs',
-          body: {
-            'title': _cvTitleCtrl.text.trim(),
-            'templateId': _selectedTemplateId,
-            'content': jsonEncode(payload),
-            'data': payload,
-          },
-        );
-        if (created is Map<String, dynamic>) {
-          _activeCv = created;
-        }
+        final created=await widget.api.post('/students/me/cvs/from-template',body:{'title':_cvTitleCtrl.text.trim().isEmpty?'CV của tôi':_cvTitleCtrl.text.trim(),'templateKey':_selectedTemplateKey,'document':payload});
+        _activeCv=Map<String,dynamic>.from(created['cv'] as Map);
+        _latestRevision=Map<String,dynamic>.from(created['revision'] as Map);
         await _loadAll();
         _showMsg('Đã tạo CV mới thành công!');
       }
       _tabController.animateTo(3);
+      return true;
     } catch (e) {
-      _showMsg('Đã cập nhật bản xem trước cục bộ ($e)');
-      _tabController.animateTo(3);
+      _showMsg('Chưa lưu được CV: $e',error:true);
+      return false;
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _finalizeAndExportPdf() async {
-    final cvId = _activeCv?['id'];
-    if (cvId == null) {
-      await _saveRevisionAndPreview();
-      return;
+    if(_activeCv?['latestArtifactId']!=null && _latestRevision==null) {
+      await _fetchArtifactDownloadUrl(_activeCv!['latestArtifactId']); return;
     }
+    if(!await _saveRevisionAndPreview() || !mounted) return;
+    final cvId=_activeCv?['id'];
+    if(cvId==null) return;
     setState(() {
       _busy = true;
       _renderStatusMessage = 'Đang kết xuất PDF chất lượng cao...';
@@ -667,8 +648,8 @@ class _CvStudioPageState extends State<CvStudioPage>
       final revId = _latestRevision?['id'];
       dynamic res;
       if (revId != null) {
-        res = await widget.api
-            .post('/students/me/cvs/$cvId/revisions/$revId/finalize');
+        final preview=await widget.api.post('/students/me/cvs/$cvId/revisions/$revId/preview');
+        res = await widget.api.post('/students/me/cvs/$cvId/revisions/$revId/finalize',body:{'confirmedContentHash':preview['contentHash']});
       } else {
         res = await widget.api.post('/students/me/cvs/$cvId/finalize-latest');
       }
@@ -711,7 +692,7 @@ class _CvStudioPageState extends State<CvStudioPage>
               _renderStatusMessage = 'Trạng thái kết xuất: $status';
             });
           }
-          if (status == 'COMPLETED' || status == 'SUCCEEDED' || status == 'DONE') {
+          if (status == 'READY' || status == 'COMPLETED' || status == 'SUCCEEDED' || status == 'DONE') {
             final artifactId = job['artifactId'] ?? job['outputArtifactId'];
             if (artifactId != null) {
               await _fetchArtifactDownloadUrl(artifactId);
@@ -724,25 +705,21 @@ class _CvStudioPageState extends State<CvStudioPage>
             throw ApiException('Render job thất bại', 500);
           }
         }
-      } catch (_) {}
+      } on ApiException { rethrow; }
     }
+    throw const ApiException('PDF đang xử lý lâu hơn dự kiến. Hãy thử cập nhật lại.',408);
   }
 
   Future<void> _fetchArtifactDownloadUrl(dynamic artifactId) async {
-    try {
-      final res = await widget.api
-          .get('/students/me/cvs/artifacts/$artifactId/download-url');
-      if (res is Map && (res['url'] != null || res['downloadUrl'] != null)) {
-        setState(() {
-          _artifactDownloadUrl = (res['url'] ?? res['downloadUrl']).toString();
-        });
-      }
-    } catch (_) {}
+    final res=await widget.api.get('/students/me/cvs/artifacts/$artifactId/download-url');
+    if(res is! Map || (res['url']??res['downloadUrl'])==null) throw const ApiException('Chưa có đường dẫn tải PDF.',502);
+    if(mounted) setState(()=>_artifactDownloadUrl=(res['url']??res['downloadUrl']).toString());
   }
 
   Future<void> _setDefaultCv(dynamic id) async {
     try {
-      await widget.api.patch('/students/me/cvs/$id/default');
+      final cv=Map<String,dynamic>.from(await widget.api.get('/students/me/cvs/$id') as Map);
+      await widget.api.put('/students/me/cvs/$id',body:{'title':cv['title'],'content':cv['content'],'summary':cv['summary'],'fileUrl':cv['fileUrl'],'defaultCv':true});
       _showMsg('Đã đặt làm CV mặc định!');
       await _loadAll();
     } catch (e) {
@@ -768,6 +745,7 @@ class _CvStudioPageState extends State<CvStudioPage>
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
     }
+    if(_loadError!=null) return Center(child:TextButton(onPressed:_loadAll,child:Text('Không tải được CV. Thử lại: $_loadError')));
     return Column(
       children: [
         Container(
@@ -1061,37 +1039,8 @@ class _CvStudioPageState extends State<CvStudioPage>
   }
 
   Widget _buildTemplatesTab() {
-    final displayTemplates = _templates.isNotEmpty
-        ? _templates
-        : [
-            {
-              'id': 1,
-              'code': 'ATS_MODERN',
-              'name': 'ATS Modern Clean',
-              'category': 'Tech & Engineering',
-              'special': false,
-              'description':
-                  'Bố cục 1 cột tối ưu máy quét ATS cho Fresher/Junior IT & Kỹ thuật.',
-            },
-            {
-              'id': 2,
-              'code': 'BANK_STANDARD',
-              'name': 'Banking & Finance Standard',
-              'category': 'Ngân hàng - Tài chính',
-              'special': false,
-              'description':
-                  'Mẫu tiêu chuẩn Big4 & Ngân hàng thương mại cổ phần Việt Nam.',
-            },
-            {
-              'id': 3,
-              'code': 'EXECUTIVE_PRO',
-              'name': 'Executive Gradient Pro',
-              'category': 'Management / Creative',
-              'special': true,
-              'description':
-                  'Mẫu CV cao cấp có điểm nhấn thương hiệu cá nhân và chỉ số KPI.',
-            },
-          ];
+    final displayTemplates = _templates;
+    if(displayTemplates.isEmpty) return Center(child:TextButton(onPressed:_loadAll,child:const Text('Chưa có mẫu CV. Làm mới')));
 
     return ListView.builder(
       padding: const EdgeInsets.all(16),
@@ -1182,8 +1131,9 @@ class _CvStudioPageState extends State<CvStudioPage>
                   ],
                 ),
                 const SizedBox(height: 12),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing:8, runSpacing:8,
                   children: [
                     if (t['id'] != null)
                       TextButton.icon(
@@ -1685,305 +1635,36 @@ class _CvStudioPageState extends State<CvStudioPage>
     );
   }
 
-  Widget _buildPreviewTab() {
-    final data = _buildStructuredPayload();
-    final personal = data['personalInfo'] as Map<String, dynamic>;
+  Widget _buildPreviewTab() => ListView(padding:const EdgeInsets.all(16),children:[
+    const Text('Xem trước & Xuất PDF',style:TextStyle(fontSize:20,fontWeight:FontWeight.w800)),
+    const Text('Lưu nội dung và xem bản dựng theo mẫu từ máy chủ trước khi xuất PDF.'),
+    const SizedBox(height:12),
+    FilledButton.icon(onPressed:_busy?null:_saveRevisionAndPreview,icon:const Icon(Icons.save),label:const Text('Lưu và cập nhật xem trước')),
+    if(_previewHtml!=null && _previewHtml!.isNotEmpty) OutlinedButton.icon(onPressed:()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>_CvHtmlPreview(html:_previewHtml!,baseUrl:widget.api.originUrl))),icon:const Icon(Icons.preview),label:const Text('Xem đúng mẫu CV đã lưu')),
+    FilledButton.icon(onPressed:_busy?null:_finalizeAndExportPdf,icon:const Icon(Icons.picture_as_pdf),label:const Text('Kết xuất PDF chuẩn ATS')),
+    if(_artifactDownloadUrl!=null) OutlinedButton.icon(onPressed:() async {final uri=Uri.tryParse(_artifactDownloadUrl!);if(uri!=null)await launchUrl(uri,mode:LaunchMode.externalApplication);},icon:const Icon(Icons.download),label:const Text('Tải file PDF')),
+    const Divider(),
+    const Text('Nội dung đang chỉnh sửa',style:TextStyle(fontWeight:FontWeight.w800)),
+    Text(_fullNameCtrl.text,style:const TextStyle(fontSize:22,fontWeight:FontWeight.w800)),
+    Text(_targetRoleCtrl.text),Text([_emailCtrl.text,_phoneCtrl.text,_locationCtrl.text].where((s)=>s.isNotEmpty).join(' · ')),
+    const SizedBox(height:12),SelectableText(_summaryCtrl.text),
+    if(_skills.isNotEmpty) Text('Kỹ năng: ${_skills.map((s)=>s['name']).join(', ')}'),
+    for(final e in _experiences)ListTile(title:Text('${e['role']} · ${e['company']}'),subtitle:Text('${e['period']}\n${e['description']}')),
+    for(final e in _educations)ListTile(title:Text('${e['school']}'),subtitle:Text('${e['degree']} · ${e['major']} · ${e['period']}')),
+    for(final p in _projects)ListTile(title:Text('${p['name']}'),subtitle:Text('${p['description']}')),
+  ]);
+}
 
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: ElevatedButton.icon(
-                onPressed: _busy ? null : _finalizeAndExportPdf,
-                icon: const Icon(Icons.picture_as_pdf),
-                label: const Text('Kết xuất PDF chuẩn ATS'),
-              ),
-            ),
-            if (_previewUrl != null && _previewUrl!.isNotEmpty) ...[
-              const SizedBox(width: 8),
-              IconButton(
-                tooltip: 'Mở bản xem trước trên trình duyệt',
-                onPressed: () async {
-                  final uri = Uri.tryParse(_previewUrl!);
-                  if (uri != null) {
-                    await launchUrl(uri, mode: LaunchMode.externalApplication);
-                  }
-                },
-                icon: const Icon(Icons.open_in_new),
-              ),
-            ],
-            if (_artifactDownloadUrl != null &&
-                _artifactDownloadUrl!.isNotEmpty) ...[
-              const SizedBox(width: 10),
-              OutlinedButton.icon(
-                onPressed: () async {
-                  final uri = Uri.tryParse(_artifactDownloadUrl!);
-                  if (uri != null) {
-                    await launchUrl(uri, mode: LaunchMode.externalApplication);
-                  }
-                },
-                icon: const Icon(Icons.download),
-                label: const Text('Tải file PDF'),
-              ),
-            ],
-          ],
-        ),
-        const SizedBox(height: 16),
-        if (_previewHtml != null && _previewHtml!.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: StatusPill(
-              label:
-                  'Đã đồng bộ HTML Preview (${_previewHtml!.length} ký tự)',
-              color: MoreJobColors.green,
-            ),
-          ),
-        // Native Professional CV Preview Sheet matching web ProfessionalCvPreview
-        Container(
-          padding: const EdgeInsets.all(22),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: MoreJobColors.border),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x140F172A),
-                blurRadius: 20,
-                offset: Offset(0, 8),
-              ),
-            ],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // CV Header
-              Container(
-                padding: const EdgeInsets.only(bottom: 14),
-                decoration: const BoxDecoration(
-                  border: Border(
-                    bottom: BorderSide(color: MoreJobColors.navy, width: 2),
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      (personal['fullName'] ?? '').toString().isEmpty
-                          ? 'HỌ VÀ TÊN ỨNG VIÊN'
-                          : personal['fullName'].toString().toUpperCase(),
-                      style: const TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w800,
-                        color: MoreJobColors.navy,
-                        letterSpacing: 0.5,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      (personal['targetRole'] ?? '').toString().isEmpty
-                          ? 'Vị trí ứng tuyển'
-                          : personal['targetRole'].toString(),
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: MoreJobColors.brand,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 14,
-                      runSpacing: 4,
-                      children: [
-                        if ((personal['email'] ?? '').toString().isNotEmpty)
-                          Text(
-                            '✉ ${personal['email']}',
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                        if ((personal['phone'] ?? '').toString().isNotEmpty)
-                          Text(
-                            '☎ ${personal['phone']}',
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                        if ((personal['location'] ?? '').toString().isNotEmpty)
-                          Text(
-                            '📍 ${personal['location']}',
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              if ((personal['summary'] ?? '').toString().isNotEmpty) ...[
-                const SizedBox(height: 14),
-                _buildCvPreviewHeading('MỤC TIÊU NGHỀ NGHIỆP'),
-                const SizedBox(height: 6),
-                Text(
-                  personal['summary'].toString(),
-                  style: const TextStyle(fontSize: 13, height: 1.45),
-                ),
-              ],
-              if (_educations.isNotEmpty) ...[
-                const SizedBox(height: 14),
-                _buildCvPreviewHeading('HỌC VẤN'),
-                const SizedBox(height: 6),
-                ..._educations.map(
-                  (e) => Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Expanded(
-                              child: Text(
-                                e['school'] ?? '',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 13,
-                                ),
-                              ),
-                            ),
-                            Text(
-                              e['period'] ?? '',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: MoreJobColors.muted,
-                              ),
-                            ),
-                          ],
-                        ),
-                        Text(
-                          '${e['degree'] ?? ''} - ${e['major'] ?? ''}${e['gpa'] != null && e['gpa']!.isNotEmpty ? ' (GPA: ${e['gpa']})' : ''}',
-                          style: const TextStyle(fontSize: 12.5),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-              if (_experiences.isNotEmpty) ...[
-                const SizedBox(height: 14),
-                _buildCvPreviewHeading('KINH NGHIỆM LÀM VIỆC'),
-                const SizedBox(height: 6),
-                ..._experiences.map(
-                  (e) => Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '${e['role'] ?? ''} | ${e['company'] ?? ''}',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 13,
-                                ),
-                              ),
-                            ),
-                            Text(
-                              e['period'] ?? '',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: MoreJobColors.muted,
-                              ),
-                            ),
-                          ],
-                        ),
-                        if ((e['description'] ?? '').isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: Text(
-                              e['description']!,
-                              style:
-                                  const TextStyle(fontSize: 12.5, height: 1.4),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-              if (_projects.isNotEmpty) ...[
-                const SizedBox(height: 14),
-                _buildCvPreviewHeading('DỰ ÁN TIÊU BIỂU'),
-                const SizedBox(height: 6),
-                ..._projects.map(
-                  (p) => Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '${p['name'] ?? ''} (${p['tech'] ?? ''})',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 13,
-                          ),
-                        ),
-                        if ((p['description'] ?? '').isNotEmpty)
-                          Text(
-                            p['description']!,
-                            style: const TextStyle(fontSize: 12.5, height: 1.4),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-              if (_skills.isNotEmpty) ...[
-                const SizedBox(height: 14),
-                _buildCvPreviewHeading('KỸ NĂNG CHUYÊN MÔN'),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: _skills
-                      .map(
-                        (s) => Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: MoreJobColors.panel,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            '${s['name']} • ${s['level']}',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: MoreJobColors.navy,
-                            ),
-                          ),
-                        ),
-                      )
-                      .toList(),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildCvPreviewHeading(String title) {
-    return Text(
-      title,
-      style: const TextStyle(
-        fontSize: 13,
-        fontWeight: FontWeight.w800,
-        color: MoreJobColors.navy,
-        letterSpacing: 0.6,
-      ),
-    );
-  }
+class _CvHtmlPreview extends StatefulWidget {
+  const _CvHtmlPreview({required this.html,required this.baseUrl});
+  final String html,baseUrl;
+  @override
+  State<_CvHtmlPreview> createState()=>_CvHtmlPreviewState();
+}
+class _CvHtmlPreviewState extends State<_CvHtmlPreview> {
+  late final WebViewController _controller=WebViewController()
+    ..setJavaScriptMode(JavaScriptMode.disabled)
+    ..loadHtmlString(widget.html,baseUrl:widget.baseUrl);
+  @override
+  Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Xem trước CV theo mẫu')),body:WebViewWidget(controller:_controller));
 }
