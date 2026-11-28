@@ -7,6 +7,7 @@ import 'billing_pages.dart';
 import 'candidate_jobs.dart';
 import 'candidate_activity.dart';
 import 'cv_studio.dart';
+import 'forgot_password.dart';
 import 'student_pages.dart';
 import 'theme.dart';
 import 'utilities.dart';
@@ -87,19 +88,23 @@ void showSuccess(BuildContext context, String message) {
 // AUTH & PUBLIC LANDING / RECRUITMENT FEED + UTILITIES BEFORE LOGIN
 // =============================================================================
 class AuthPage extends StatefulWidget {
-  const AuthPage({super.key, required this.onLogin});
+  const AuthPage({super.key, required this.onLogin, this.api});
   final VoidCallback onLogin;
+  final MoreJobApi? api;
   @override
   State<AuthPage> createState() => _AuthPageState();
 }
 
 class _AuthPageState extends State<AuthPage> {
   int _publicTab = 0; // 0: Đăng nhập/Đăng ký, 1: Việc làm công khai, 2: 9 Tiện ích
+  bool _publicFeedVisited = false;
   final name = TextEditingController();
   final email = TextEditingController();
   final password = TextEditingController();
   bool register = false;
   bool busy = false;
+
+  MoreJobApi get _api => widget.api ?? api;
 
   @override
   void dispose() { name.dispose(); email.dispose(); password.dispose(); super.dispose(); }
@@ -114,9 +119,9 @@ class _AuthPageState extends State<AuthPage> {
     setState(() => busy = true);
     try {
       if (register) {
-        await api.register(name.text.trim(), email.text.trim(), password.text);
+        await _api.register(name.text.trim(), email.text.trim(), password.text);
       } else {
-        await api.login(email.text.trim(), password.text);
+        await _api.login(email.text.trim(), password.text);
       }
       widget.onLogin();
     } catch (error) {
@@ -140,13 +145,18 @@ class _AuthPageState extends State<AuthPage> {
           index: _publicTab,
           children: [
             _buildLoginCard(context),
-            _buildPublicRecruitmentFeed(),
+            _publicFeedVisited
+                ? _buildPublicRecruitmentFeed()
+                : const SizedBox.shrink(),
             const UtilitiesHubPage(embedded: true),
           ],
         ),
         bottomNavigationBar: NavigationBar(
           selectedIndex: _publicTab,
-          onDestinationSelected: (idx) => setState(() => _publicTab = idx),
+          onDestinationSelected: (idx) => setState(() {
+            _publicTab = idx;
+            if (idx == 1) _publicFeedVisited = true;
+          }),
           destinations: const [
             NavigationDestination(
               icon: Icon(Icons.login_rounded),
@@ -254,7 +264,27 @@ class _AuthPageState extends State<AuthPage> {
                             prefixIcon: Icon(Icons.lock_outline),
                           ),
                         ),
-                        const SizedBox(height: 18),
+                        if (!register) ...[
+                          const SizedBox(height: 6),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton(
+                              onPressed: busy
+                                  ? null
+                                  : () {
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute<void>(
+                                          builder: (_) =>
+                                              const ForgotPasswordPage(),
+                                        ),
+                                      );
+                                    },
+                              child: const Text('Quên mật khẩu?'),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                        ] else
+                          const SizedBox(height: 18),
                         ElevatedButton(
                           onPressed: busy ? null : submit,
                           child: Text(
@@ -286,7 +316,7 @@ class _AuthPageState extends State<AuthPage> {
   }
 
   Widget _buildPublicRecruitmentFeed() => CandidateJobsPage(
-    api: api, authenticated: false,
+    api: _api, authenticated: false,
     onInterview: (_) => setState(() => _publicTab = 0),
   );
 }
