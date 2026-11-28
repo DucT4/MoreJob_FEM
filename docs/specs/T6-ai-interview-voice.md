@@ -33,7 +33,7 @@ Ngoài phạm vi: không sửa BE, không lưu audio/video, không gửi hình c
    - Nút: tắt/bật mic, tắt/bật camera, kết thúc.
    - Đồng hồ đếm tới `expiresAt`; hết giờ thì tự kết thúc.
 6. **Transcript:**
-   - `openai`: dựng lượt hội thoại từ sự kiện realtime như `TranscriptAccumulator` trong `realtime-events.ts`. Lượt của ứng viên đến từ `conversation.item.input_audio_transcription.*`, lượt của AI từ `response.output_audio_transcript.*`. Tối đa 200 lượt, mỗi lượt tối đa 8000 ký tự.
+   - `openai`: dựng lượt hội thoại từ sự kiện realtime như class `InterviewTranscript` trong `realtime-events.ts`. Lượt của ứng viên đến từ `conversation.item.input_audio_transcription.*`, lượt của AI từ `response.output_audio_transcript.*`. Tối đa 200 lượt, mỗi lượt tối đa 8000 ký tự.
    - Lưu dần qua `POST /{id}/transcript {turns:[{providerItemId, speaker, sequence, text}]}`, mỗi lần tối đa 20 lượt, chỉ gửi lượt chưa lưu (giống `TranscriptSaver`). `providerItemId` phải khớp `[A-Za-z0-9_-]{1,128}`.
 7. **Kết thúc:** `POST /{id}/end {turns:[3 lượt cuối chưa lưu]}`, đóng WebRTC/TTS/STT, tắt camera, rồi `POST /{id}/report`. Báo cáo lỗi thì có nút thử lại.
 8. **Báo cáo và lịch sử:** `GET /{id}`, `GET /{id}/report`, `GET /ai-interviews?page&size`. Hiển thị theo `interview-report.tsx`.
