@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
 
 import 'admin_pages.dart';
@@ -24,18 +27,114 @@ class MoreJobApp extends StatefulWidget {
 }
 
 class _MoreJobAppState extends State<MoreJobApp> {
-  late Future<bool> session = api.restore();
-  void changed() => setState(() => session = Future.value(api.user != null));
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+  late final AppLinks _appLinks = AppLinks();
+  StreamSubscription<Uri>? _linkSub;
+  int? _pendingDeepLinkOrderId;
+  bool _sessionReady = false;
+  late Future<bool> session;
+
+  @override
+  void initState() {
+    super.initState();
+    session = _restoreSession();
+    _initDeepLinks();
+  }
+
+  @override
+  void dispose() {
+    _linkSub?.cancel();
+    super.dispose();
+  }
+
+  Future<bool> _restoreSession() async {
+    final restored = await api.restore();
+    if (!mounted) return restored;
+    _sessionReady = restored;
+    if (restored && _pendingDeepLinkOrderId != null) {
+      _openPaymentResult(_pendingDeepLinkOrderId!);
+    }
+    return restored;
+  }
+
+  Future<void> _initDeepLinks() async {
+    try {
+      final initialUri = await _appLinks.getInitialLink();
+      if (initialUri != null && mounted) {
+        _handleIncomingUri(initialUri);
+      }
+    } catch (_) {
+      // Ignore on unsupported platforms or headless tests.
+    }
+    try {
+      _linkSub = _appLinks.uriLinkStream.listen(
+        (uri) {
+          if (mounted) _handleIncomingUri(uri);
+        },
+        onError: (_) {},
+      );
+    } catch (_) {}
+  }
+
+  void _handleIncomingUri(Uri uri) {
+    final orderId = parsePaymentResultLink(uri);
+    if (orderId == null) return;
+    if (_sessionReady && api.user != null) {
+      _openPaymentResult(orderId);
+    } else {
+      _pendingDeepLinkOrderId = orderId;
+    }
+  }
+
+  void _openPaymentResult(int orderId) {
+    _pendingDeepLinkOrderId = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final nav = _navigatorKey.currentState;
+      if (nav == null) return;
+      nav.push(
+        MaterialPageRoute<void>(
+          builder: (_) => PaymentResultPage(
+            api: api,
+            orderId: orderId,
+            onBackToPricing: () {
+              nav.pushReplacement(
+                MaterialPageRoute<void>(
+                  builder: (_) => Scaffold(
+                    appBar: AppBar(
+                      title: const Text('Nâng cấp AI Pro & PayOS'),
+                    ),
+                    body: BillingPricingPage(api: api),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+    });
+  }
+
+  void changed() {
+    final loggedIn = api.user != null;
+    setState(() {
+      _sessionReady = loggedIn;
+      session = Future.value(loggedIn);
+    });
+    if (loggedIn && _pendingDeepLinkOrderId != null) {
+      _openPaymentResult(_pendingDeepLinkOrderId!);
+    }
+  }
 
   @override
   Widget build(BuildContext context) => MaterialApp(
+        navigatorKey: _navigatorKey,
         title: 'MoreJob - Nền tảng Tuyển dụng & AI Career Copilot',
         debugShowCheckedModeBanner: false,
         theme: MoreJobTheme.lightTheme,
         home: FutureBuilder<bool>(
           future: session,
           builder: (context, snapshot) {
-            if(snapshot.hasError) return Scaffold(body:Center(child:TextButton(onPressed:()=>setState(()=>session=api.restore()),child:const Text('Không khôi phục được phiên. Thử lại'))));
+            if(snapshot.hasError) return Scaffold(body:Center(child:TextButton(onPressed:()=>setState(()=>session=_restoreSession()),child:const Text('Không khôi phục được phiên. Thử lại'))));
             if (!snapshot.hasData) {
               return const Scaffold(
                 body: Center(child: CircularProgressIndicator()),

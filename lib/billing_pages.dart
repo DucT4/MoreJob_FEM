@@ -6,14 +6,20 @@ import 'api.dart';
 import 'theme.dart';
 import 'candidate_jobs.dart';
 
+export 'payment_result.dart';
+
 class BillingPricingPage extends StatefulWidget {
   final MoreJobApi api;
   final int? activeMatchBatchId;
+  final String? initialPendingOrderId;
+  final Future<bool> Function(Uri uri)? launchCheckoutUrl;
 
   const BillingPricingPage({
     super.key,
     required this.api,
     this.activeMatchBatchId,
+    this.initialPendingOrderId,
+    this.launchCheckoutUrl,
   });
 
   @override
@@ -21,7 +27,7 @@ class BillingPricingPage extends StatefulWidget {
 }
 
 class _BillingPricingPageState extends State<BillingPricingPage>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late TabController _tabController;
   bool _loading = true;
   bool _busy = false;
@@ -41,22 +47,43 @@ class _BillingPricingPageState extends State<BillingPricingPage>
   final _orderIdCtrl = TextEditingController();
   Map<String, dynamic>? _currentOrder;
   Timer? _pollTimer;
+  String? _pendingOrderId;
+  bool _needsResumeCheck = false;
 
   String? _loadError;
   Map<String,dynamic>? _batch;
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _tabController = TabController(length: 3, vsync: this);
+    final initialOrder = widget.initialPendingOrderId?.trim();
+    if (initialOrder != null && initialOrder.isNotEmpty) {
+      _pendingOrderId = initialOrder;
+      _orderIdCtrl.text = initialOrder;
+      _needsResumeCheck = true;
+    }
     _loadBillingData();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pollTimer?.cancel();
     _tabController.dispose();
     _orderIdCtrl.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        _pendingOrderId != null &&
+        _needsResumeCheck) {
+      final orderId = _pendingOrderId!;
+      _needsResumeCheck = false;
+      _checkOrderStatus(orderId, silent: true);
+    }
   }
 
   Future<void> _loadBillingData() async {
@@ -136,16 +163,23 @@ class _BillingPricingPageState extends State<BillingPricingPage>
         final orderId =
             session['orderId'] ?? session['orderCode'] ?? session['id'];
         if (orderId != null) {
-          _orderIdCtrl.text = orderId.toString();
+          final idStr = orderId.toString();
+          _orderIdCtrl.text = idStr;
           _currentOrder = session;
-          _startOrderPolling(orderId.toString());
+          _pendingOrderId = idStr;
+          _startOrderPolling(idStr);
         }
         final checkoutUrl =
             session['checkoutUrl'] ?? session['paymentUrl'] ?? session['url'];
         if (checkoutUrl != null) {
           final uri = candidateWebUri(checkoutUrl);
           if (uri != null) {
-            await launchUrl(uri, mode: LaunchMode.externalApplication);
+            if (_pendingOrderId != null) {
+              _needsResumeCheck = true;
+            }
+            final launcher = widget.launchCheckoutUrl ??
+                (u) => launchUrl(u, mode: LaunchMode.externalApplication);
+            await launcher(uri);
           }
         }
         _tabController.animateTo(2);
@@ -181,9 +215,15 @@ class _BillingPricingPageState extends State<BillingPricingPage>
         final status = (res['status'] ?? '').toString().toUpperCase();
         if (status == 'PAID' || status == 'COMPLETED' || status == 'SUCCESS') {
           _pollTimer?.cancel();
+          _pendingOrderId = null;
+          _needsResumeCheck = false;
           _showMsg('Thanh toán thành công! Quyền lợi đã được kích hoạt.');
           await _loadBillingData();
-        } else if(['CANCELLED','EXPIRED','FAILED'].contains(status)) { _pollTimer?.cancel(); }
+        } else if(['CANCELLED','CANCELED','EXPIRED','FAILED'].contains(status)) {
+          _pollTimer?.cancel();
+          _pendingOrderId = null;
+          _needsResumeCheck = false;
+        }
       }
     } catch (e) {
       if (!silent) {
@@ -916,7 +956,16 @@ class _BillingPricingPageState extends State<BillingPricingPage>
                       onPressed: () async {
                         final uri = Uri.tryParse(_currentOrder!['checkoutUrl'].toString());
                         if (uri != null) {
-                          await launchUrl(uri, mode: LaunchMode.externalApplication);
+                          final orderId = _currentOrder!['orderId'] ??
+                              _currentOrder!['orderCode'] ??
+                              _currentOrder!['id'];
+                          if (orderId != null) {
+                            _pendingOrderId = orderId.toString();
+                            _needsResumeCheck = true;
+                          }
+                          final launcher = widget.launchCheckoutUrl ??
+                              (u) => launchUrl(u, mode: LaunchMode.externalApplication);
+                          await launcher(uri);
                         }
                       },
                       icon: const Icon(Icons.open_in_new, size: 16),
