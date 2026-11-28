@@ -20,6 +20,97 @@ const webBaseUrl = String.fromEnvironment(
 const _webAccessTokenKey = 'morejob_access_token';
 const _webRefreshTokenKey = 'morejob_refresh_token';
 const _webUserKey = 'morejob_user';
+const authBridgeChannelName = 'MoreJobAuthBridge';
+
+class TokenSyncMessage {
+  const TokenSyncMessage({
+    required this.accessToken,
+    required this.refreshToken,
+  });
+
+  final String accessToken;
+  final String refreshToken;
+}
+
+TokenSyncMessage? parseTokenSyncMessage(String raw) {
+  dynamic decoded;
+  try {
+    decoded = jsonDecode(raw);
+  } catch (_) {
+    return null;
+  }
+  if (decoded is! Map) return null;
+  if (decoded['type'] != 'tokens') return null;
+  final accessToken = decoded['accessToken'];
+  final refreshToken = decoded['refreshToken'];
+  if (accessToken is! String || refreshToken is! String) return null;
+  if (accessToken.trim().isEmpty || refreshToken.trim().isEmpty) return null;
+  return TokenSyncMessage(
+    accessToken: accessToken,
+    refreshToken: refreshToken,
+  );
+}
+
+Future<bool> handleTokenSyncMessage({
+  required String rawMessage,
+  required String? currentUrl,
+  required WebSessionSource? session,
+}) async {
+  if (session == null || !isTrustedWebOrigin(currentUrl)) return false;
+  final parsed = parseTokenSyncMessage(rawMessage);
+  if (parsed == null) return false;
+  if (session.accessToken == parsed.accessToken &&
+      session.refreshToken == parsed.refreshToken) {
+    return false;
+  }
+  await session.adoptTokens(parsed.accessToken, parsed.refreshToken);
+  return true;
+}
+
+String buildTokenSyncHookScript() => '''
+(function() {
+  if (window.__moreJobAuthBridgeInstalled) return;
+  window.__moreJobAuthBridgeInstalled = true;
+  var ACCESS_KEY = ${jsonEncode(_webAccessTokenKey)};
+  var REFRESH_KEY = ${jsonEncode(_webRefreshTokenKey)};
+  var proto = Object.getPrototypeOf(window.localStorage);
+  var origSet = proto && proto.setItem ? proto.setItem : window.localStorage.setItem;
+  var origRemove = proto && proto.removeItem ? proto.removeItem : window.localStorage.removeItem;
+  var timer = null;
+  function scheduleSync() {
+    if (timer !== null) clearTimeout(timer);
+    timer = setTimeout(function() {
+      timer = null;
+      try {
+        var accessToken = window.localStorage.getItem(ACCESS_KEY);
+        var refreshToken = window.localStorage.getItem(REFRESH_KEY);
+        if (accessToken && refreshToken && window.$authBridgeChannelName && typeof window.$authBridgeChannelName.postMessage === "function") {
+          window.$authBridgeChannelName.postMessage(JSON.stringify({
+            type: "tokens",
+            accessToken: accessToken,
+            refreshToken: refreshToken
+          }));
+        }
+      } catch (_) {}
+    }, 0);
+  }
+  var target = proto && proto.setItem ? proto : window.localStorage;
+  target.setItem = function(key, value) {
+    var result = origSet.apply(this, arguments);
+    if (this === window.localStorage && (key === ACCESS_KEY || key === REFRESH_KEY)) {
+      scheduleSync();
+    }
+    return result;
+  };
+  target.removeItem = function(key) {
+    if (this === window.localStorage && (key === ACCESS_KEY || key === REFRESH_KEY) && timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    return origRemove.apply(this, arguments);
+  };
+})();
+''';
 
 String _encodeJsString(String value) => jsonEncode(value)
     .replaceAll('<', r'\u003c')
@@ -303,6 +394,22 @@ class _WebFeaturePageState extends State<WebFeaturePage> {
     super.initState();
     controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..addJavaScriptChannel(
+        authBridgeChannelName,
+        onMessageReceived: (message) async {
+          try {
+            final liveUrl = await controller.currentUrl() ?? currentUrl;
+            final adopted = await handleTokenSyncMessage(
+              rawMessage: message.message,
+              currentUrl: liveUrl,
+              session: widget.session,
+            );
+            if (adopted) {
+              _lastInjectedToken = widget.session?.accessToken;
+            }
+          } catch (_) {}
+        },
+      )
       ..setNavigationDelegate(
         NavigationDelegate(
           onPageStarted: (url) => setState(() {
@@ -315,6 +422,7 @@ class _WebFeaturePageState extends State<WebFeaturePage> {
               try {
                 final reloading = await _syncWebSessionIfNeeded(url);
                 if (reloading) return;
+                await controller.runJavaScript(buildTokenSyncHookScript());
                 await routeFromRoot(url);
               } catch (routeError) {
                 if (mounted) {
@@ -324,11 +432,18 @@ class _WebFeaturePageState extends State<WebFeaturePage> {
                   });
                 }
               }
-            } else if (mounted) {
-              setState(() {
-                loading = false;
-                currentUrl = url;
-              });
+            } else {
+              if (isTrustedWebOrigin(url)) {
+                try {
+                  await controller.runJavaScript(buildTokenSyncHookScript());
+                } catch (_) {}
+              }
+              if (mounted) {
+                setState(() {
+                  loading = false;
+                  currentUrl = url;
+                });
+              }
             }
           },
           onWebResourceError: (webError) {
