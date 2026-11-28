@@ -1,5 +1,5 @@
 name: more_job_fem
-description: "A new Flutter project."
+description: "MoreJob candidate app for Android and iOS."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -40,7 +40,7 @@ dependencies:
   webview_flutter: ^4.14.1
   url_launcher: ^6.3.3
   webview_flutter_android: ^4.14.1
-  permission_handler: ^13.0.2
+  permission_handler: 12.0.1
 
 dev_dependencies:
   flutter_test:
@@ -94,3 +94,4 @@ flutter:
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package
+
