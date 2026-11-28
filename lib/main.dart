@@ -48,6 +48,9 @@ class _MoreJobAppState extends State<MoreJobApp> {
                 api: api,
                 onLogout: () async {
                   await api.logout();
+                  try {
+                    await WebFeaturePage.clearWebSession();
+                  } catch (_) {}
                   changed();
                 },
               );
@@ -778,7 +781,7 @@ class _HomePageState extends State<HomePage> {
                 Navigator.pop(context);
                 _openAuxiliaryPage(
                   'Cổng Web MoreJob',
-                  const WebPortalHub(),
+                  WebPortalHub(session: api),
                 );
               },
             ),
@@ -793,6 +796,9 @@ class _HomePageState extends State<HomePage> {
               onTap: () async {
                 Navigator.pop(context);
                 await api.logout();
+                try {
+                  await WebFeaturePage.clearWebSession();
+                } catch (_) {}
                 widget.onLogout();
               },
             ),

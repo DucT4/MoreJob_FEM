@@ -71,7 +71,7 @@ class _AiInterviewPageState extends State<AiInterviewPage> {
   });
   Future<void> _openVoice() async {
     final path=Uri(path:'/users/ai-interview',queryParameters:{if(_position.text.trim().isNotEmpty) 'position':_position.text.trim()}).toString();
-    await Navigator.of(context).push(MaterialPageRoute(builder:(_)=>WebFeaturePage(feature:WebFeature('Phỏng vấn AI bằng giọng nói',path,Icons.mic))));
+    await Navigator.of(context).push(MaterialPageRoute(builder:(_)=>WebFeaturePage(feature:WebFeature('Phỏng vấn AI bằng giọng nói',path,Icons.mic),session:widget.api)));
     if(mounted) _loadHistory();
   }
   @override

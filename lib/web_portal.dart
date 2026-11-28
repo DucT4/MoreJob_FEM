@@ -8,10 +8,65 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
+import 'api.dart';
+
+export 'api.dart' show WebSessionSource;
+
 const webBaseUrl = String.fromEnvironment(
   'WEB_BASE_URL',
   defaultValue: 'https://morejob-fe.vercel.app',
 );
+
+const _webAccessTokenKey = 'morejob_access_token';
+const _webRefreshTokenKey = 'morejob_refresh_token';
+const _webUserKey = 'morejob_user';
+
+String _encodeJsString(String value) => jsonEncode(value)
+    .replaceAll('<', r'\u003c')
+    .replaceAll('>', r'\u003e')
+    .replaceAll('\u2028', r'\u2028')
+    .replaceAll('\u2029', r'\u2029');
+
+String buildSessionInjectionScript(
+  String accessToken,
+  String refreshToken,
+  Map<String, dynamic> user,
+) =>
+    'window.localStorage.setItem(${jsonEncode(_webAccessTokenKey)}, ${_encodeJsString(accessToken)});'
+    'window.localStorage.setItem(${jsonEncode(_webRefreshTokenKey)}, ${_encodeJsString(refreshToken)});'
+    'window.localStorage.setItem(${jsonEncode(_webUserKey)}, ${_encodeJsString(jsonEncode(user))});';
+
+String clearSessionScript() =>
+    'window.localStorage.removeItem(${jsonEncode(_webAccessTokenKey)});'
+    'window.localStorage.removeItem(${jsonEncode(_webRefreshTokenKey)});'
+    'window.localStorage.removeItem(${jsonEncode(_webUserKey)});';
+
+bool isTrustedWebOrigin(String? url) {
+  if (url == null || url.isEmpty) return false;
+  final uri = Uri.tryParse(url);
+  if (uri == null ||
+      !uri.hasScheme ||
+      (uri.scheme != 'http' && uri.scheme != 'https') ||
+      uri.host.isEmpty) {
+    return false;
+  }
+  return uri.origin == Uri.parse(webBaseUrl).origin;
+}
+
+String? _decodeJsStringResult(Object? raw) {
+  if (raw == null) return null;
+  if (raw is! String) return raw.toString();
+  if (raw == 'null' || raw == 'undefined') return null;
+  if (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')) {
+    try {
+      final decoded = jsonDecode(raw);
+      return decoded is String ? decoded : decoded?.toString();
+    } catch (_) {
+      return raw;
+    }
+  }
+  return raw;
+}
 
 class WebFeature {
   const WebFeature(this.title, this.path, this.icon);
@@ -101,7 +156,8 @@ const adminFeatures = <WebFeature>[
 ];
 
 class WebPortalHub extends StatelessWidget {
-  const WebPortalHub({super.key});
+  const WebPortalHub({super.key, this.session});
+  final WebSessionSource? session;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -111,7 +167,7 @@ class WebPortalHub extends StatelessWidget {
         const Padding(
           padding: EdgeInsets.all(16),
           child: Text(
-            'Các tính năng web chạy trong ứng dụng. Khi mở tính năng cần tài khoản, hãy đăng nhập trên trang web một lần; phiên đăng nhập web được lưu riêng với phiên Flutter.',
+            'Các tính năng web chạy trực tiếp trong ứng dụng và tự động sử dụng phiên đăng nhập hiện tại của ứng dụng.',
           ),
         ),
         _section(context, 'Công khai và tiện ích', publicFeatures),
@@ -137,7 +193,8 @@ class WebPortalHub extends StatelessWidget {
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(
-                builder: (_) => WebFeaturePage(feature: feature),
+                builder: (_) =>
+                    WebFeaturePage(feature: feature, session: session),
               ),
             ),
           ),
@@ -147,8 +204,14 @@ class WebPortalHub extends StatelessWidget {
 }
 
 class WebFeaturePage extends StatefulWidget {
-  const WebFeaturePage({super.key, required this.feature});
+  const WebFeaturePage({super.key, required this.feature, this.session});
   final WebFeature feature;
+  final WebSessionSource? session;
+
+  static Future<void> clearWebSession() async {
+    await WebViewCookieManager().clearCookies();
+    await WebViewController().clearLocalStorage();
+  }
 
   @override
   State<WebFeaturePage> createState() => _WebFeaturePageState();
@@ -161,8 +224,62 @@ class _WebFeaturePageState extends State<WebFeaturePage> {
   String? currentUrl;
   late String pendingRoute = widget.feature.path;
   bool loadingRootForRoute = true;
+  String? _lastInjectedToken;
+  bool _clearedAnonymousSession = false;
 
   Uri get origin => Uri.parse(webBaseUrl);
+
+  Future<bool> _syncWebSessionIfNeeded(String url) async {
+    if (!isTrustedWebOrigin(url)) return false;
+
+    final session = widget.session;
+    final accessToken = session?.accessToken;
+    final sessionUser = session?.webSessionUser();
+
+    if (accessToken != null && accessToken.isNotEmpty && sessionUser != null) {
+      if (_lastInjectedToken == accessToken) return false;
+      final refreshToken = session?.refreshToken ?? '';
+      Object? existingAccess;
+      try {
+        existingAccess = await controller.runJavaScriptReturningResult(
+          'window.localStorage.getItem(${jsonEncode(_webAccessTokenKey)})',
+        );
+      } catch (_) {
+        existingAccess = null;
+      }
+      await controller.runJavaScript(
+        buildSessionInjectionScript(accessToken, refreshToken, sessionUser),
+      );
+      _lastInjectedToken = accessToken;
+      _clearedAnonymousSession = false;
+      if (_decodeJsStringResult(existingAccess) != accessToken) {
+        loadingRootForRoute = true;
+        await controller.loadRequest(origin);
+        return true;
+      }
+      return false;
+    }
+
+    if (!_clearedAnonymousSession) {
+      Object? existingAccess;
+      try {
+        existingAccess = await controller.runJavaScriptReturningResult(
+          'window.localStorage.getItem(${jsonEncode(_webAccessTokenKey)})',
+        );
+      } catch (_) {
+        existingAccess = null;
+      }
+      await controller.runJavaScript(clearSessionScript());
+      _clearedAnonymousSession = true;
+      _lastInjectedToken = null;
+      if (_decodeJsStringResult(existingAccess) != null) {
+        loadingRootForRoute = true;
+        await controller.loadRequest(origin);
+        return true;
+      }
+    }
+    return false;
+  }
 
   Future<void> routeFromRoot(String url) async {
     final route = pendingRoute;
@@ -194,9 +311,10 @@ class _WebFeaturePageState extends State<WebFeaturePage> {
             error = null;
           }),
           onPageFinished: (url) async {
-            if (Uri.tryParse(url)?.origin == origin.origin &&
-                Uri.tryParse(url)?.path == '/') {
+            if (isTrustedWebOrigin(url) && Uri.tryParse(url)?.path == '/') {
               try {
+                final reloading = await _syncWebSessionIfNeeded(url);
+                if (reloading) return;
                 await routeFromRoot(url);
               } catch (routeError) {
                 if (mounted) {
